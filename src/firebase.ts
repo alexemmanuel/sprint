@@ -30,6 +30,11 @@ import {
   P2POffer,
   P2POrder,
   P2PSettlementNetwork,
+  SupportTicketCategory,
+  SupportTicketRecord,
+  SupportTicketStatus,
+  SupportTicketType,
+  SupportTicketWindow,
   UserProfile,
 } from './types/exchange';
 
@@ -872,3 +877,136 @@ export async function cancelP2POrderInFirestore(
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
 }
+
+function mapSupportTicketDoc(id: string, d: Record<string, unknown>): SupportTicketRecord {
+  const ticketType: SupportTicketType = d.ticketType === 'live_call' ? 'live_call' : 'complaint';
+  const status: SupportTicketStatus =
+    d.status === 'resolved' || d.status === 'in_review' ? d.status : 'open';
+  const category = (d.category as SupportTicketCategory) || 'P2P Dispute';
+  const preferredWindow = (d.preferredWindow as SupportTicketWindow) || 'Written Ticket';
+
+  return {
+    id: String(d.id || id),
+    ownerUid: String(d.ownerUid || ''),
+    ownerName: String(d.ownerName || 'User'),
+    ownerEmail: String(d.ownerEmail || ''),
+    ticketType,
+    category,
+    referenceId: String(d.referenceId || ''),
+    contactPhone: String(d.contactPhone || ''),
+    preferredWindow,
+    subject: String(d.subject || ''),
+    details: String(d.details || ''),
+    status,
+    createdAt: timestampToMs(d.createdAt),
+    updatedAt: timestampToMs(d.updatedAt),
+  };
+}
+
+export function subscribeToMySupportTickets(
+  user: User,
+  onTickets: (tickets: SupportTicketRecord[]) => void,
+  onError?: (err: unknown) => void
+): () => void {
+  if (!user.uid || !user.emailVerified) {
+    onTickets([]);
+    return () => {};
+  }
+
+  const ticketsQuery = query(
+    collection(db, 'support_tickets'),
+    where('ownerUid', '==', user.uid),
+    limit(50)
+  );
+
+  return onSnapshot(
+    ticketsQuery,
+    (snap) => {
+      const list = snap.docs
+        .map((docSnap) => mapSupportTicketDoc(docSnap.id, docSnap.data()))
+        .sort((a, b) => b.createdAt - a.createdAt);
+      onTickets(list);
+    },
+    (error) => {
+      if (onError) onError(error);
+      try {
+        handleFirestoreError(error, OperationType.LIST, 'support_tickets');
+      } catch {
+        // Error surfaced cleanly via onError callback
+      }
+    }
+  );
+}
+
+export async function createSupportTicketInFirestore(
+  user: User,
+  profile: UserProfile,
+  wallet: ConnectedWeb3Wallet | null,
+  input: {
+    ticketType: SupportTicketType;
+    category: SupportTicketCategory;
+    referenceId?: string;
+    contactPhone?: string;
+    preferredWindow: SupportTicketWindow;
+    subject: string;
+    details: string;
+  }
+): Promise<SupportTicketRecord> {
+  if (!user.uid || !VALID_ID_REGEX.test(user.uid) || !user.emailVerified || !user.email) {
+    throw new Error('Verified Google sign-in is required to submit a support ticket.');
+  }
+
+  const ownerEmail = clampStr(user.email, 254);
+  const ownerName = clampStr(profile.displayName || user.displayName || 'Sprint Trader', 80) || 'Sprint Trader';
+  const subject = clampStr(input.subject, 120);
+  const details = clampStr(input.details, 1000);
+  const referenceId = clampStr(input.referenceId, 128);
+  const contactPhone = clampStr(input.contactPhone, 40);
+
+  if (subject.length < 3) {
+    throw new Error('Subject must be at least 3 characters.');
+  }
+  if (details.length < 5) {
+    throw new Error('Please provide at least 5 characters of details.');
+  }
+  if (input.ticketType === 'live_call' && contactPhone.length < 6) {
+    throw new Error('Please enter a valid phone number or WhatsApp contact for a callback.');
+  }
+
+  // Ensure private profile exists to satisfy Firestore security gate
+  const profSnap = await getDoc(doc(db, 'users', user.uid, 'private', 'profile'));
+  if (!profSnap.exists()) {
+    await syncUserProfileToFirestore(user, profile, wallet);
+  }
+
+  const now = Date.now();
+  const prefix = input.ticketType === 'live_call' ? 'call' : 'tkt';
+  const ticketId = `${prefix}-${now}-${Math.random().toString(36).slice(2, 6)}`;
+  const path = `support_tickets/${ticketId}`;
+
+  const payload = {
+    id: ticketId,
+    ownerUid: user.uid,
+    ownerName,
+    ownerEmail,
+    ticketType: input.ticketType,
+    category: input.category,
+    referenceId,
+    contactPhone,
+    preferredWindow: input.preferredWindow,
+    subject,
+    details,
+    status: 'open' as const,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+
+  try {
+    await setDoc(doc(db, 'support_tickets', ticketId), payload);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+
+  return mapSupportTicketDoc(ticketId, { ...payload, createdAt: now, updatedAt: now });
+}
+

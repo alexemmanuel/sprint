@@ -27,6 +27,7 @@ import { WalletView } from './components/WalletView';
 import { WalletConnectModal } from './components/WalletConnectModal';
 import { LegalDocType, LegalModal } from './components/LegalModal';
 import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallButton';
+import { JarvisAssistant } from './components/JarvisAssistant';
 
 interface ToastItem {
   id: string;
@@ -375,6 +376,19 @@ export default function App() {
 
       <OfflineIndicator />
 
+      {isActiveUser && firebaseUser && (
+        <JarvisAssistant
+          firebaseUser={firebaseUser}
+          profile={exchange.profile}
+          web3Wallet={exchange.web3Wallet}
+          activeView={activeView}
+          selectedFiat={selectedFiat}
+          walletConnected={Boolean(exchange.web3Wallet)}
+          vaultUnlocked={Boolean(exchange.web3Wallet?.privateKeys)}
+          onNotify={notify}
+        />
+      )}
+
       <LegalModal
         doc={legalDoc}
         onSelectDoc={setLegalDoc}
@@ -407,7 +421,7 @@ export default function App() {
       {toasts.length > 0 && (
         <div
           aria-live="polite"
-          className="fixed bottom-4 right-4 z-50 flex flex-col gap-2 w-80 max-w-[calc(100vw-2rem)]"
+          className="fixed bottom-18 right-4 z-50 flex flex-col gap-2 w-80 max-w-[calc(100vw-2rem)]"
         >
           {toasts.map((t) => (
             <div

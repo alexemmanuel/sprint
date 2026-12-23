@@ -14,6 +14,7 @@
    - Only `buyerUid` can mark `'awaiting_payment' -> 'paid_verifying'`; only `sellerUid` can settle `'completed'` and MUST attach valid `txHash` and `https://...` `explorerUrl`.
    - Terminal states (`'completed'`, `'cancelled'`) permanently lock the order against client mutations.
 9. **Participant-Only P2P Chat**: `/p2p_orders/{orderId}/messages/{msgId}` enforces parent order participant checks on write (`buyerUid` or `sellerUid`) and strict participant checks on `get`/`list`. Messages are strictly append-only (`update, delete: if false`).
+10. **Owner-Only Support Complaints & Live Callback Tickets**: `/support_tickets/{ticketId}` isolates PII (`ownerEmail`, `contactPhone`) strictly to `ownerUid == request.auth.uid` or `isAdmin()`. Creation mandates `status == 'open'`, verified `ownerEmail == request.auth.token.email`, valid `userProfileExists(request.auth.uid)`, and phone validation for `live_call`. Only admins can advance `status` (`'in_review'`, `'resolved'`), and `'resolved'` tickets are locked against regular user edits.
 
 ## 2. The "Dirty Dozen+" Attack Payloads (All MUST Return `PERMISSION_DENIED`)
 
@@ -32,3 +33,5 @@
 13. **P2P Self-Trade / Offer Owner Spoof**: `CREATE /p2p_orders/ord_1` where `buyerUid == sellerUid` or `offerOwnerUid != offer.ownerUid`.
 14. **P2P Order Participant Bypass & Terminal Unlock**: `GET /p2p_orders/ord_alice_bob` by unrelated user `charlie`, or `buyerUid` trying to mark `'completed'` without `sellerUid`, or mutating `'completed'` order.
 15. **P2P Unauthenticated/Non-Participant Chat Injection**: `CREATE /p2p_orders/ord_alice_bob/messages/m1` signed in as `charlie`.
+16. **Support Ticket Cross-User Read / Self-Resolve Spoof**: `GET /support_tickets/tkt_alice` signed in as `bob`, `CREATE` with `status: "resolved"`, or `UPDATE` by owner changing `status` to `"resolved"`.
+

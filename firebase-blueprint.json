@@ -384,6 +384,49 @@
         "explorerUrl",
         "createdAt"
       ]
+    },
+    "SupportTicket": {
+      "title": "SupportTicket",
+      "description": "User-submitted customer complaint, P2P dispute, or live support callback request.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "ownerEmail": { "type": "string", "format": "email", "minLength": 3, "maxLength": 254 },
+        "ticketType": { "type": "string", "enum": ["complaint", "live_call"] },
+        "category": {
+          "type": "string",
+          "enum": ["P2P Dispute", "Deposit / Withdraw", "Paystack Payment", "Account / Security", "Live Callback"]
+        },
+        "referenceId": { "type": "string", "minLength": 0, "maxLength": 128 },
+        "contactPhone": { "type": "string", "minLength": 0, "maxLength": 40 },
+        "preferredWindow": {
+          "type": "string",
+          "enum": ["Immediate", "Within 1 hour", "Scheduled", "Written Ticket"]
+        },
+        "subject": { "type": "string", "minLength": 3, "maxLength": 120 },
+        "details": { "type": "string", "minLength": 5, "maxLength": 1000 },
+        "status": { "type": "string", "enum": ["open", "in_review", "resolved"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "ownerUid",
+        "ownerName",
+        "ownerEmail",
+        "ticketType",
+        "category",
+        "referenceId",
+        "contactPhone",
+        "preferredWindow",
+        "subject",
+        "details",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -414,6 +457,10 @@
     "/p2p_orders/{orderId}/messages/{msgId}": {
       "schema": { "$ref": "#/entities/P2PMessage" },
       "description": "Participant-only real-time chat messages per P2P order."
+    },
+    "/support_tickets/{ticketId}": {
+      "schema": { "$ref": "#/entities/SupportTicket" },
+      "description": "Owner-isolated customer complaints, P2P disputes, and live support callback requests."
     }
   }
 }

@@ -5,6 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import express from 'express';
 import type { Request, Response } from 'express';
+import { GoogleGenAI } from '@google/genai';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -245,12 +246,39 @@ async function startServer() {
   // JSON parsing for standard API routes
   app.use('/api', express.json({ limit: '64kb' }));
 
-  // Public non-secret Paystack configuration status
-  app.get('/api/payments/paystack/config', (_req: Request, res: Response) => {
-    const secret = process.env.PAYSTACK_SECRET_KEY?.trim();
-    const subaccount = process.env.PAYSTACK_SUBACCOUNT_CODE?.trim();
+  // Public non-secret Paystack configuration status (supports ?verify=1 for manual live API check)
+  app.get('/api/payments/paystack/config', async (req: Request, res: Response) => {
+    const secret = process.env.PAYSTACK_SECRET_KEY?.trim() || '';
+    const subaccount = process.env.PAYSTACK_SUBACCOUNT_CODE?.trim() || '';
+    const mode = secret.startsWith('sk_live_')
+      ? 'live'
+      : secret.startsWith('sk_test_')
+      ? 'test'
+      : secret
+      ? 'invalid_format'
+      : 'missing';
+
+    let apiReachable: boolean | undefined;
+    let keyValid: boolean | undefined;
+
+    if (req.query.verify === '1' && secret) {
+      try {
+        const upstream = await fetch(`${PAYSTACK_API_BASE}/transaction?perPage=1`, {
+          method: 'GET',
+          headers: { Authorization: `Bearer ${secret}` },
+        });
+        apiReachable = true;
+        keyValid = upstream.ok;
+      } catch {
+        apiReachable = false;
+        keyValid = false;
+      }
+    }
+
     res.json({
       configured: Boolean(secret),
+      mode,
+      ...(typeof keyValid === 'boolean' ? { keyValid, apiReachable } : {}),
       subaccountConfigured: Boolean(subaccount),
       platformFeeNgn: getPlatformFeeNgn(),
       feeCurrency: 'NGN',
@@ -1113,6 +1141,335 @@ async function startServer() {
       res.status(502).json({
         ok: false,
         message: err instanceof Error ? err.message : 'Unable to broadcast Bitcoin transaction.',
+      });
+    }
+  });
+
+  // =========================================================================
+  // Jarvis RAG Support Assistant (Server-side Gemini + Sprint Knowledge Base)
+  // =========================================================================
+  interface KnowledgeDoc {
+    id: string;
+    title: string;
+    keywords: string[];
+    content: string;
+  }
+
+  const SPRINT_KNOWLEDGE_DOCS: KnowledgeDoc[] = [
+    {
+      id: 'wallet-custody',
+      title: 'Self-Custody Wallet & Recovery Phrase',
+      keywords: [
+        'wallet', 'seed', 'phrase', '12-word', 'mnemonic', 'bip39', 'backup', 'vault',
+        'passphrase', 'unlock', 'encrypt', 'aes', 'private key', 'metamask', 'phantom',
+        'solflare', 'coinbase', 'trust', 'robinhood', 'import', 'create', 'custody',
+      ],
+      content:
+        'Sprint uses a non-custodial multi-chain HD wallet derived locally in your browser from a 12-word BIP-39 recovery phrase. Paths: Bitcoin Native SegWit (bc1q) via m/84\'/0\'/0\'/0/0, Solana via m/44\'/501\'/0\'/0\', and EVM chains via m/44\'/60\'/0\'/0/0. Keys can be encrypted locally with AES-256-GCM (PBKDF2) into the device vault and unlocked with your passphrase whenever you sign an on-chain withdrawal or P2P release. Always back up your 12-word phrase offline before funding mainnet addresses—lost phrases cannot be recovered.',
+    },
+    {
+      id: 'supported-networks',
+      title: 'Supported Mainnet Networks & Assets',
+      keywords: [
+        'network', 'networks', 'chain', 'chains', 'usdt', 'usdc', 'eth', 'btc', 'sol', 'bnb',
+        'arbitrum', 'base', 'bsc', 'bep20', 'polygon', 'optimism', 'op', 'erc20', 'trc20',
+        'tron', 'xrp', 'segwit', 'bc1q', 'bc1p', 'taproot', 'token', 'gas',
+      ],
+      content:
+        'Supported live self-custody networks and assets: USDT on Arbitrum One, BNB Smart Chain (BEP20), Polygon PoS, OP Mainnet, and Ethereum (ERC20). USDC on Base, Arbitrum One, BNB Smart Chain (BEP20), Polygon PoS, OP Mainnet, and Ethereum (ERC20). Native ETH on Base, Arbitrum One, OP Mainnet, and Ethereum Mainnet. Native BTC on Bitcoin Native SegWit (bc1q, payment-only; do not send NFT/Taproot bc1p). Native SOL on Solana Mainnet. Native BNB on BNB Smart Chain. TRC20, XRP, and TRX on-chain deposits/withdrawals are not supported. To send USDT or USDC on an EVM network, your wallet also needs a small balance of that chain\'s native gas token (ETH on Ethereum/Arbitrum/Base/Optimism, BNB on BSC, POL on Polygon).',
+    },
+    {
+      id: 'wallet-transfers',
+      title: 'Live Wallet Deposits & On-Chain Withdrawals',
+      keywords: [
+        'deposit', 'withdraw', 'withdrawal', 'send', 'transfer', 'receive', 'address', 'qr',
+        'explorer', 'etherscan', 'arbiscan', 'basescan', 'bscscan', 'solscan', 'mempool',
+        'tx', 'transaction', 'hash', 'whitelist', '2fa', 'fee', 'broadcast',
+      ],
+      content:
+        'Deposit displays the real blockchain address and QR code derived directly from your connected wallet—never placeholder addresses. Balances refresh live from public mainnet RPCs and Mempool.space. Withdraw checks your live on-chain balance, validates optional 2FA (6-digit code) and Withdrawal Address Whitelist rules from Security Settings, signs the raw transaction locally using your unlocked encrypted vault, and broadcasts it to mainnet. Every completed withdrawal logs a real transaction hash and block explorer link (Etherscan, Arbiscan, Basescan, BscScan, Polygonscan, Optimistic Etherscan, Solscan, or Mempool.space) in your Transaction Ledger.',
+    },
+    {
+      id: 'p2p-marketplace',
+      title: 'Live Multi-User P2P Marketplace',
+      keywords: [
+        'p2p', 'peer', 'ad', 'offer', 'order', 'escrow', 'release', 'chat', 'fiat', 'ngn',
+        'naira', 'opay', 'palmpay', 'moniepoint', 'kuda', 'bank', 'gtbank', 'access', 'zenith',
+        'uba', 'buy', 'sell', 'seller', 'buyer', 'counterparty', 'min', '1000',
+      ],
+      content:
+        'Sprint P2P Marketplace syncs live multi-user ads, participant-only orders, and real-time trade chat via Cloud Firestore. Traders can publish Buy or Sell ads for USDT, BTC, ETH, or USDC on supported mainnet networks using Nigerian bank or fintech rails (Opay, PalmPay, Moniepoint, Kuda, GTBank, Access, Zenith, UBA), starting from ₦1,000 (~$0.61 USD equiv). Self-trading on your own ad is blocked. When buying crypto: place an order, send fiat to the seller\'s bank account off-chain, and click "I\'ve Paid Fiat". When selling crypto: confirm you received the fiat in your bank app, unlock your encrypted vault inline if locked, and click "Sign & Release Crypto On-Chain" to broadcast real crypto directly to the buyer\'s wallet address with verifiable on-chain tx proof.',
+    },
+    {
+      id: 'paystack-checkout',
+      title: 'Paystack Fiat Checkout & Platform Fees',
+      keywords: [
+        'paystack', 'card', 'checkout', 'buy', 'fiat', 'fee', 'fees', '50', 'ngn', 'visa',
+        'mastercard', 'apple pay', 'google pay', 'settlement', 'verify', 'verification',
+      ],
+      content:
+        'In Quick Cash / USDT & Convert, Paystack checkout enables live fiat purchases via card or bank transfer once Paystack is configured on the server. A transparent ₦50 NGN platform service fee (or its live equivalent in your display currency) applies to Paystack checkout orders and is shown upfront before payment. After completing checkout on Paystack, return to verify and settle the order via the server verification endpoint.',
+    },
+    {
+      id: 'trading-modes',
+      title: 'Live Execution vs Local Trading Engine',
+      keywords: [
+        'real', 'live', 'money', 'spot', 'perp', 'perpetual', 'futures', 'leverage', '50x',
+        'convert', 'orderbook', 'chart', 'demo', 'local', 'simulated', 'margin', 'liquidation',
+      ],
+      content:
+        'Transparency on what executes live vs local: Wallet Deposits/Withdrawals, Multi-User P2P On-Chain Crypto Releases, and Paystack Fiat Checkouts execute real live transactions. Spot/Perpetual orderbook trading (up to 50x leverage) and Instant Convert operate on the local exchange engine state in this app rather than settling on an external centralized liquidity venue.',
+    },
+    {
+      id: 'security-auth',
+      title: 'Google Auth, Privacy & Security Controls',
+      keywords: [
+        'security', 'auth', 'google', 'login', 'kyc', 'anti-phishing', 'phishing', 'whitelist',
+        'privacy', 'rules', 'firebase', 'firestore', 'hide', 'secrets', 'key',
+      ],
+      content:
+        'Sprint requires verified Google Sign-In alongside a connected wallet. Protected server actions (Paystack initialization, mainnet broadcasts, and Jarvis requests) verify your Firebase ID token on the server. Firestore Security Rules isolate private user profiles and P2P order messages exclusively to the participants in each trade. Inside Wallet -> Security & Whitelist and Profile Home, you can toggle a 6-digit 2FA prompt for withdrawals, enable a Withdrawal Address Whitelist, and set an Anti-Phishing Security Code.',
+    },
+    {
+      id: 'fiat-currencies',
+      title: 'Supported Display Currencies',
+      keywords: [
+        'currency', 'currencies', 'usd', 'ngn', 'ghs', 'kes', 'zar', 'gbp', 'eur', 'cad',
+        'display', 'rate', 'exchange', 'switch',
+      ],
+      content:
+        'Sprint supports 8 display currencies switchable from the sub-header currency bar: USD, NGN (Nigerian Naira), GHS (Ghanaian Cedi), KES (Kenyan Shilling), ZAR (South African Rand), GBP, EUR, and CAD.',
+    },
+  ];
+
+  const JARVIS_STOP_WORDS = new Set([
+    'a', 'an', 'the', 'is', 'are', 'was', 'were', 'be', 'been', 'to', 'of', 'in', 'on',
+    'at', 'by', 'for', 'with', 'from', 'and', 'or', 'as', 'it', 'its', 'this', 'that',
+    'how', 'what', 'which', 'where', 'when', 'why', 'can', 'could', 'do', 'does', 'did',
+    'will', 'would', 'should', 'i', 'you', 'my', 'your', 'me', 'we', 'us', 'they', 'there',
+    'if', 'not', 'no', 'yes', 'please', 'help', 'tell', 'about', 'using', 'use',
+  ]);
+
+  function tokenizeQuery(text: string): string[] {
+    return text
+      .toLowerCase()
+      .replace(/[^a-z0-9-]+/g, ' ')
+      .split(/\s+/)
+      .filter((tok) => tok.length >= 2 && !JARVIS_STOP_WORDS.has(tok));
+  }
+
+  function retrieveJarvisKnowledge(queryText: string, topK = 4): KnowledgeDoc[] {
+    const tokens = tokenizeQuery(queryText);
+    const normalized = queryText.toLowerCase();
+
+    const scored = SPRINT_KNOWLEDGE_DOCS.map((doc, idx) => {
+      let score = 0;
+      const titleLower = doc.title.toLowerCase();
+      const contentLower = doc.content.toLowerCase();
+      const keywordJoined = doc.keywords.join(' ').toLowerCase();
+
+      for (const kw of doc.keywords) {
+        if (kw.includes(' ') && normalized.includes(kw)) {
+          score += 6;
+        }
+      }
+
+      for (const tok of tokens) {
+        if (doc.keywords.some((k) => k === tok || k.includes(tok))) {
+          score += 4;
+        }
+        if (titleLower.includes(tok)) {
+          score += 3;
+        }
+        if (contentLower.includes(tok) || keywordJoined.includes(tok)) {
+          score += 1;
+        }
+      }
+
+      return { doc, score, idx };
+    });
+
+    scored.sort((a, b) => (b.score !== a.score ? b.score - a.score : a.idx - b.idx));
+    const hits = scored.filter((item) => item.score > 0).slice(0, topK).map((item) => item.doc);
+    if (hits.length >= 2) {
+      return hits;
+    }
+
+    const defaults = SPRINT_KNOWLEDGE_DOCS.filter((d) =>
+      ['supported-networks', 'wallet-custody', 'p2p-marketplace', 'trading-modes'].includes(d.id)
+    );
+    const merged = [...hits];
+    for (const fallbackDoc of defaults) {
+      if (merged.length >= topK) break;
+      if (!merged.some((m) => m.id === fallbackDoc.id)) {
+        merged.push(fallbackDoc);
+      }
+    }
+    return merged;
+  }
+
+  const jarvisRateLimits = new Map<string, number[]>();
+  const JARVIS_WINDOW_MS = 60_000;
+  const JARVIS_MAX_REQ_PER_WINDOW = 20;
+
+  function checkJarvisRateLimit(uid: string): boolean {
+    const now = Date.now();
+    const recent = (jarvisRateLimits.get(uid) || []).filter((ts) => now - ts < JARVIS_WINDOW_MS);
+    if (recent.length >= JARVIS_MAX_REQ_PER_WINDOW) {
+      jarvisRateLimits.set(uid, recent);
+      return false;
+    }
+    recent.push(now);
+    jarvisRateLimits.set(uid, recent);
+    return true;
+  }
+
+  app.post('/api/assistant/jarvis', async (req: Request, res: Response) => {
+    const caller = await verifyFirebaseIdToken(req.headers.authorization);
+    if (!caller) {
+      res.status(401).json({ ok: false, message: 'Sign in with Google to chat with Jarvis.' });
+      return;
+    }
+
+    if (!checkJarvisRateLimit(caller.uid)) {
+      res.status(429).json({
+        ok: false,
+        message: 'Too many requests to Jarvis. Please wait a minute and try again.',
+      });
+      return;
+    }
+
+    const geminiApiKey = process.env.GEMINI_API_KEY?.trim();
+    if (!geminiApiKey) {
+      res.status(503).json({
+        ok: false,
+        message:
+          'Jarvis requires a Gemini API key in Settings > Secrets (GEMINI_API_KEY) before responding.',
+      });
+      return;
+    }
+
+    const body = req.body as Record<string, unknown>;
+    const rawQuestion = typeof body.question === 'string' ? body.question.trim() : '';
+    if (!rawQuestion || rawQuestion.length > 1000) {
+      res.status(400).json({
+        ok: false,
+        message: 'Enter a question between 1 and 1,000 characters.',
+      });
+      return;
+    }
+
+    const rawHistory = Array.isArray(body.history) ? body.history.slice(-6) : [];
+    const cleanHistory: Array<{ role: 'user' | 'assistant'; text: string }> = [];
+    for (const item of rawHistory) {
+      if (!item || typeof item !== 'object') continue;
+      const rec = item as Record<string, unknown>;
+      const role = rec.role === 'user' || rec.role === 'assistant' ? rec.role : null;
+      const text = typeof rec.text === 'string' ? rec.text.trim().slice(0, 1000) : '';
+      if (role && text) {
+        cleanHistory.push({ role, text });
+      }
+    }
+
+    const ctxObj =
+      body.context && typeof body.context === 'object'
+        ? (body.context as Record<string, unknown>)
+        : {};
+    const activeView =
+      typeof ctxObj.activeView === 'string' ? ctxObj.activeView.slice(0, 32) : 'home';
+    const selectedFiat =
+      typeof ctxObj.selectedFiat === 'string' && /^[A-Z]{3}$/.test(ctxObj.selectedFiat)
+        ? ctxObj.selectedFiat
+        : 'USD';
+    const walletConnected = Boolean(ctxObj.walletConnected);
+    const vaultUnlocked = Boolean(ctxObj.vaultUnlocked);
+
+    const searchQuery = [
+      ...cleanHistory.filter((h) => h.role === 'user').slice(-2).map((h) => h.text),
+      rawQuestion,
+    ].join(' ');
+    const retrievedDocs = retrieveJarvisKnowledge(searchQuery, 4);
+
+    const knowledgeBlock = retrievedDocs
+      .map((doc) => `[Doc: ${doc.title}]\n${doc.content}`)
+      .join('\n\n');
+
+    const runtimeSummary = [
+      `Active screen: ${activeView}`,
+      `Display currency: ${selectedFiat}`,
+      `Self-custody wallet connected: ${walletConnected ? 'Yes' : 'No'}`,
+      `Encrypted signing vault unlocked in memory: ${vaultUnlocked ? 'Yes' : 'No'}`,
+      `Paystack server checkout configured: ${Boolean(process.env.PAYSTACK_SECRET_KEY?.trim()) ? 'Yes' : 'No'}`,
+      `Platform fee: ₦${getPlatformFeeNgn()} NGN`,
+    ].join(' | ');
+
+    const historyBlock =
+      cleanHistory.length > 0
+        ? `\nRecent conversation:\n${cleanHistory
+            .map((h) => `${h.role === 'user' ? 'User' : 'Jarvis'}: ${h.text}`)
+            .join('\n')}\n`
+        : '';
+
+    const compiledInput = [
+      `Live Workspace Context: ${runtimeSummary}`,
+      `\nRetrieved Sprint Knowledge Base:\n${knowledgeBlock}`,
+      historyBlock,
+      `User Question: ${rawQuestion}`,
+    ].join('\n');
+
+    const systemInstruction = [
+      'You are Jarvis, Sprint Exchange\'s concise, accurate support assistant.',
+      'Ground every answer in the Retrieved Sprint Knowledge Base and Live Workspace Context provided.',
+      'If something is not supported on Sprint (such as TRC20, XRP, or TRX on-chain deposits/withdrawals), state that clearly and list what is supported instead.',
+      'Never ask users for their 12-word recovery phrase, private keys, vault passphrase, or API keys.',
+      'Keep answers focused, well-structured, and concise (use short bullet points or 2-4 crisp sentences).',
+      'Whenever advising on real mainnet withdrawals or P2P crypto release, remind the user to verify the network and ensure their 12-word recovery phrase is backed up.',
+    ].join(' ');
+
+    try {
+      const ai = new GoogleGenAI({
+        apiKey: geminiApiKey,
+        httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+      });
+
+      const interaction = await ai.interactions.create({
+        model: 'gemini-helium',
+        input: compiledInput,
+        system_instruction: systemInstruction,
+        generation_config: {
+          thinking_level: 'low',
+        },
+        store: false,
+      });
+
+      const reply = interaction.output_text?.trim();
+      if (!reply) {
+        res.status(502).json({
+          ok: false,
+          message: 'Jarvis returned an empty response. Please try asking again.',
+        });
+        return;
+      }
+
+      res.json({
+        ok: true,
+        reply,
+        sources: retrievedDocs.map((d) => ({ id: d.id, title: d.title })),
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to reach Gemini right now.';
+      const status =
+        msg.includes('429') || msg.includes('RESOURCE_EXHAUSTED')
+          ? 429
+          : msg.includes('403') || msg.includes('PERMISSION_DENIED') || msg.includes('API_KEY_INVALID')
+          ? 502
+          : 502;
+      res.status(status).json({
+        ok: false,
+        message:
+          status === 429
+            ? 'Jarvis is temporarily busy (rate limit reached). Please wait a moment and retry.'
+            : 'Jarvis could not complete that request right now. Check your Gemini API key in Settings > Secrets and try again.',
       });
     }
   });

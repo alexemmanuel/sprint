@@ -337,3 +337,38 @@ export interface SecuritySettings {
     address: string;
   }>;
 }
+
+export type SupportTicketType = 'complaint' | 'live_call';
+
+export type SupportTicketCategory =
+  | 'P2P Dispute'
+  | 'Deposit / Withdraw'
+  | 'Paystack Payment'
+  | 'Account / Security'
+  | 'Live Callback';
+
+export type SupportTicketWindow =
+  | 'Immediate'
+  | 'Within 1 hour'
+  | 'Scheduled'
+  | 'Written Ticket';
+
+export type SupportTicketStatus = 'open' | 'in_review' | 'resolved';
+
+export interface SupportTicketRecord {
+  id: string;
+  ownerUid: string;
+  ownerName: string;
+  ownerEmail: string;
+  ticketType: SupportTicketType;
+  category: SupportTicketCategory;
+  referenceId: string;
+  contactPhone: string;
+  preferredWindow: SupportTicketWindow;
+  subject: string;
+  details: string;
+  status: SupportTicketStatus;
+  createdAt: number;
+  updatedAt: number;
+}
+

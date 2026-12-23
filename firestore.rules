@@ -154,6 +154,33 @@ service cloud.firestore {
       return role is string && role in ['buyer', 'seller', 'system'];
     }
 
+    function hasValidSupportTicketType(ticketType) {
+      return ticketType is string && ticketType in ['complaint', 'live_call'];
+    }
+
+    function hasValidSupportCategory(category) {
+      return category is string && category in [
+        'P2P Dispute',
+        'Deposit / Withdraw',
+        'Paystack Payment',
+        'Account / Security',
+        'Live Callback'
+      ];
+    }
+
+    function hasValidSupportWindow(windowVal) {
+      return windowVal is string && windowVal in [
+        'Immediate',
+        'Within 1 hour',
+        'Scheduled',
+        'Written Ticket'
+      ];
+    }
+
+    function hasValidSupportStatus(status) {
+      return status is string && status in ['open', 'in_review', 'resolved'];
+    }
+
     // 3. Validation Blueprints (Anti-Update-Gap)
     function isValidPrivateProfile(data, userId) {
       return data.keys().hasAll([
@@ -480,6 +507,57 @@ service cloud.firestore {
         && data.createdAt is timestamp;
     }
 
+    function isValidSupportTicket(data, ticketId) {
+      return data.keys().hasAll([
+          'id',
+          'ownerUid',
+          'ownerName',
+          'ownerEmail',
+          'ticketType',
+          'category',
+          'referenceId',
+          'contactPhone',
+          'preferredWindow',
+          'subject',
+          'details',
+          'status',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'ownerUid',
+          'ownerName',
+          'ownerEmail',
+          'ticketType',
+          'category',
+          'referenceId',
+          'contactPhone',
+          'preferredWindow',
+          'subject',
+          'details',
+          'status',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.id == ticketId
+        && isValidId(data.ownerUid)
+        && data.ownerName is string && data.ownerName.size() >= 1 && data.ownerName.size() <= 80
+        && data.ownerEmail is string && data.ownerEmail.size() >= 3 && data.ownerEmail.size() <= 254
+        && hasValidSupportTicketType(data.ticketType)
+        && hasValidSupportCategory(data.category)
+        && data.referenceId is string && data.referenceId.size() <= 128
+        && data.contactPhone is string && data.contactPhone.size() <= 40
+        && (data.ticketType != 'live_call' || data.contactPhone.size() >= 6)
+        && hasValidSupportWindow(data.preferredWindow)
+        && data.subject is string && data.subject.size() >= 3 && data.subject.size() <= 120
+        && data.details is string && data.details.size() >= 5 && data.details.size() <= 1000
+        && hasValidSupportStatus(data.status)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     // 4. Master Gate Helper (Parent Private Profile Exists)
     function userProfileExists(userId) {
       return exists(/databases/$(database)/documents/users/$(userId)/private/profile);
@@ -798,6 +876,62 @@ service cloud.firestore {
 
         allow update, delete: if false;
       }
+    }
+
+    // 12. Owner-Isolated Support Complaints & Live Callback Requests
+    match /support_tickets/{ticketId} {
+      allow get: if isVerifiedUser()
+        && isValidId(ticketId)
+        && (
+          resource.data.ownerUid == request.auth.uid
+          || isAdmin()
+        );
+
+      allow list: if isVerifiedUser()
+        && (
+          resource.data.ownerUid == request.auth.uid
+          || isAdmin()
+        );
+
+      allow create: if isVerifiedUser()
+        && isValidId(ticketId)
+        && isValidSupportTicket(incoming(), ticketId)
+        && incoming().ownerUid == request.auth.uid
+        && incoming().ownerEmail == request.auth.token.email
+        && incoming().status == 'open'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && userProfileExists(request.auth.uid);
+
+      allow update: if isVerifiedUser()
+        && isValidId(ticketId)
+        && isValidSupportTicket(incoming(), ticketId)
+        && (existing().status != 'resolved' || isAdmin())
+        && incoming().id == existing().id
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().ownerEmail == existing().ownerEmail
+        && incoming().ticketType == existing().ticketType
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (
+            isAdmin()
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+          )
+          || (
+            existing().ownerUid == request.auth.uid
+            && incoming().status == existing().status
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'referenceId',
+              'contactPhone',
+              'preferredWindow',
+              'details',
+              'updatedAt'
+            ])
+          )
+        );
+
+      allow delete: if false;
     }
   }
 }
