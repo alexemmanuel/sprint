@@ -1,0 +1,803 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // 1. Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // 2. Reusable Hardened Primitives
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isVerifiedUser() && request.auth.uid == userId;
+    }
+
+    // Bootstrapped Admin Check (strictly enforces email_verified == true)
+    function isAdmin() {
+      return isVerifiedUser() && (
+        request.auth.token.email == 'everythinghts@gmail.com'
+        || exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function hasValidKycLevel(level) {
+      return level is string && level in ['Unverified', 'Lv. 1 Standard', 'Lv. 2 Advanced'];
+    }
+
+    function hasValidHandle(handle) {
+      return handle is string
+        && handle.size() <= 40
+        && (handle == '' || handle.matches('^@?[a-zA-Z0-9_.\\-]{1,39}$'));
+    }
+
+    function hasValidPhotoUrl(url) {
+      return url is string
+        && url.size() <= 512
+        && (url == '' || url.matches('^https://.*$'));
+    }
+
+    function hasValidWalletAddress(addr) {
+      return addr is string
+        && addr.size() <= 128
+        && (addr == '' || addr.matches('^[a-zA-Z0-9]{20,128}$'));
+    }
+
+    function hasValidTxHash(hash) {
+      return hash is string
+        && hash.size() <= 128
+        && (hash == '' || hash.matches('^[a-zA-Z0-9]{20,128}$'));
+    }
+
+    function hasValidTxType(txType) {
+      return txType is string && txType in [
+        'deposit',
+        'withdraw',
+        'transfer',
+        'p2p_buy',
+        'p2p_sell',
+        'fiat_deposit',
+        'fiat_sell',
+        'convert'
+      ];
+    }
+
+    function hasValidAsset(asset) {
+      return asset is string && asset in ['BTC', 'ETH', 'SOL', 'BNB', 'XRP', 'TRX', 'USDT', 'USDC'];
+    }
+
+    function hasValidTxStatus(status) {
+      return status is string && status in ['Completed', 'Processing', 'Pending Payment'];
+    }
+
+    function hasValidP2PSide(side) {
+      return side is string && side in ['buy', 'sell'];
+    }
+
+    function hasValidP2PAsset(asset) {
+      return asset is string && asset in ['USDT', 'BTC', 'ETH', 'USDC'];
+    }
+
+    function hasValidP2PNetwork(network) {
+      return network is string && network in [
+        'ethereum',
+        'base',
+        'bsc',
+        'arbitrum',
+        'polygon',
+        'optimism',
+        'solana',
+        'bitcoin'
+      ];
+    }
+
+    function hasValidPaymentRail(rail) {
+      return rail is string && rail in [
+        'Opay',
+        'PalmPay',
+        'Kuda Bank',
+        'Moniepoint',
+        'GTBank',
+        'Access Bank',
+        'Zenith Bank'
+      ];
+    }
+
+    function hasValidPaymentMethods(methods) {
+      return methods is list
+        && methods.size() >= 1
+        && methods.size() <= 7
+        && methods.hasOnly([
+          'Opay',
+          'PalmPay',
+          'Kuda Bank',
+          'Moniepoint',
+          'GTBank',
+          'Access Bank',
+          'Zenith Bank'
+        ]);
+    }
+
+    function hasValidOfferStatus(status) {
+      return status is string && status in ['active', 'paused', 'closed'];
+    }
+
+    function hasValidOrderStatus(status) {
+      return status is string && status in [
+        'awaiting_payment',
+        'paid_verifying',
+        'completed',
+        'cancelled'
+      ];
+    }
+
+    function hasValidMessageRole(role) {
+      return role is string && role in ['buyer', 'seller', 'system'];
+    }
+
+    // 3. Validation Blueprints (Anti-Update-Gap)
+    function isValidPrivateProfile(data, userId) {
+      return data.keys().hasAll([
+          'uid',
+          'email',
+          'displayName',
+          'handle',
+          'photoURL',
+          'kycLevel',
+          'walletProvider',
+          'primaryAddress',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid',
+          'email',
+          'displayName',
+          'handle',
+          'photoURL',
+          'kycLevel',
+          'walletProvider',
+          'primaryAddress',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.uid)
+        && data.uid == userId
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 254
+        && data.displayName is string && data.displayName.size() <= 80
+        && hasValidHandle(data.handle)
+        && hasValidPhotoUrl(data.photoURL)
+        && hasValidKycLevel(data.kycLevel)
+        && data.walletProvider is string && data.walletProvider.size() <= 40
+        && hasValidWalletAddress(data.primaryAddress)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPublicProfile(data, userId) {
+      return data.keys().hasAll([
+          'uid',
+          'displayName',
+          'handle',
+          'kycLevel',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid',
+          'displayName',
+          'handle',
+          'kycLevel',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.uid)
+        && data.uid == userId
+        && data.displayName is string && data.displayName.size() <= 80
+        && hasValidHandle(data.handle)
+        && hasValidKycLevel(data.kycLevel)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidLedgerEntry(data, userId, txId) {
+      return data.keys().hasAll([
+          'id',
+          'userId',
+          'type',
+          'asset',
+          'amount',
+          'network',
+          'status',
+          'note',
+          'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'userId',
+          'type',
+          'asset',
+          'amount',
+          'network',
+          'status',
+          'note',
+          'createdAt'
+        ])
+        && isValidId(data.id)
+        && data.id == txId
+        && isValidId(data.userId)
+        && data.userId == userId
+        && hasValidTxType(data.type)
+        && hasValidAsset(data.asset)
+        && data.amount is number && data.amount > 0 && data.amount <= 1000000000
+        && data.network is string && data.network.size() <= 48
+        && hasValidTxStatus(data.status)
+        && data.note is string && data.note.size() <= 240
+        && data.createdAt is timestamp;
+    }
+
+    function isValidP2POffer(data, offerId) {
+      return data.keys().hasAll([
+          'id',
+          'ownerUid',
+          'advertiserName',
+          'advertiserHandle',
+          'advertiserEvmAddress',
+          'advertiserSolAddress',
+          'advertiserBtcAddress',
+          'kycVerified',
+          'side',
+          'asset',
+          'network',
+          'priceNGN',
+          'availableCrypto',
+          'minNGN',
+          'maxNGN',
+          'paymentMethods',
+          'bankName',
+          'accountNumber',
+          'accountHolder',
+          'terms',
+          'ordersCount',
+          'completionRate',
+          'avgReleaseMins',
+          'status',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'ownerUid',
+          'advertiserName',
+          'advertiserHandle',
+          'advertiserEvmAddress',
+          'advertiserSolAddress',
+          'advertiserBtcAddress',
+          'kycVerified',
+          'side',
+          'asset',
+          'network',
+          'priceNGN',
+          'availableCrypto',
+          'minNGN',
+          'maxNGN',
+          'paymentMethods',
+          'bankName',
+          'accountNumber',
+          'accountHolder',
+          'terms',
+          'ordersCount',
+          'completionRate',
+          'avgReleaseMins',
+          'status',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.id == offerId
+        && isValidId(data.ownerUid)
+        && data.advertiserName is string && data.advertiserName.size() >= 1 && data.advertiserName.size() <= 80
+        && hasValidHandle(data.advertiserHandle)
+        && hasValidWalletAddress(data.advertiserEvmAddress)
+        && hasValidWalletAddress(data.advertiserSolAddress)
+        && hasValidWalletAddress(data.advertiserBtcAddress)
+        && (
+          data.advertiserEvmAddress.size() >= 20
+          || data.advertiserSolAddress.size() >= 20
+          || data.advertiserBtcAddress.size() >= 20
+        )
+        && data.kycVerified is bool
+        && hasValidP2PSide(data.side)
+        && hasValidP2PAsset(data.asset)
+        && hasValidP2PNetwork(data.network)
+        && data.priceNGN is number && data.priceNGN > 0 && data.priceNGN <= 1000000000
+        && data.availableCrypto is number && data.availableCrypto >= 0 && data.availableCrypto <= 100000000
+        && data.minNGN is number && data.minNGN >= 1000 && data.minNGN <= 1000000000
+        && data.maxNGN is number && data.maxNGN >= data.minNGN && data.maxNGN <= 1000000000
+        && hasValidPaymentMethods(data.paymentMethods)
+        && hasValidPaymentRail(data.bankName)
+        && data.accountNumber is string && data.accountNumber.size() >= 6 && data.accountNumber.size() <= 32
+        && data.accountHolder is string && data.accountHolder.size() >= 2 && data.accountHolder.size() <= 80
+        && data.terms is string && data.terms.size() <= 400
+        && data.ordersCount is int && data.ordersCount >= 0 && data.ordersCount <= 10000000
+        && data.completionRate is number && data.completionRate >= 0 && data.completionRate <= 100
+        && data.avgReleaseMins is number && data.avgReleaseMins >= 1 && data.avgReleaseMins <= 1440
+        && hasValidOfferStatus(data.status)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidP2POrder(data, orderId) {
+      return data.keys().hasAll([
+          'id',
+          'offerId',
+          'offerOwnerUid',
+          'takerUid',
+          'buyerUid',
+          'sellerUid',
+          'buyerName',
+          'sellerName',
+          'buyerWalletAddress',
+          'sellerWalletAddress',
+          'side',
+          'asset',
+          'network',
+          'fiatNGN',
+          'cryptoAmount',
+          'unitPriceNGN',
+          'paymentMethod',
+          'bankName',
+          'accountNumber',
+          'accountHolder',
+          'status',
+          'txHash',
+          'explorerUrl',
+          'expiresAtMs',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'offerId',
+          'offerOwnerUid',
+          'takerUid',
+          'buyerUid',
+          'sellerUid',
+          'buyerName',
+          'sellerName',
+          'buyerWalletAddress',
+          'sellerWalletAddress',
+          'side',
+          'asset',
+          'network',
+          'fiatNGN',
+          'cryptoAmount',
+          'unitPriceNGN',
+          'paymentMethod',
+          'bankName',
+          'accountNumber',
+          'accountHolder',
+          'status',
+          'txHash',
+          'explorerUrl',
+          'expiresAtMs',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.id == orderId
+        && isValidId(data.offerId)
+        && isValidId(data.offerOwnerUid)
+        && isValidId(data.takerUid)
+        && isValidId(data.buyerUid)
+        && isValidId(data.sellerUid)
+        && data.buyerUid != data.sellerUid
+        && (
+          (data.takerUid == data.buyerUid && data.offerOwnerUid == data.sellerUid)
+          || (data.takerUid == data.sellerUid && data.offerOwnerUid == data.buyerUid)
+        )
+        && data.buyerName is string && data.buyerName.size() >= 1 && data.buyerName.size() <= 80
+        && data.sellerName is string && data.sellerName.size() >= 1 && data.sellerName.size() <= 80
+        && hasValidWalletAddress(data.buyerWalletAddress) && data.buyerWalletAddress.size() >= 20
+        && hasValidWalletAddress(data.sellerWalletAddress) && data.sellerWalletAddress.size() >= 20
+        && hasValidP2PSide(data.side)
+        && hasValidP2PAsset(data.asset)
+        && hasValidP2PNetwork(data.network)
+        && data.fiatNGN is number && data.fiatNGN >= 1000 && data.fiatNGN <= 1000000000
+        && data.cryptoAmount is number && data.cryptoAmount > 0 && data.cryptoAmount <= 100000000
+        && data.unitPriceNGN is number && data.unitPriceNGN > 0 && data.unitPriceNGN <= 1000000000
+        && hasValidPaymentRail(data.paymentMethod)
+        && hasValidPaymentRail(data.bankName)
+        && data.accountNumber is string && data.accountNumber.size() >= 6 && data.accountNumber.size() <= 32
+        && data.accountHolder is string && data.accountHolder.size() >= 2 && data.accountHolder.size() <= 80
+        && hasValidOrderStatus(data.status)
+        && hasValidTxHash(data.txHash)
+        && hasValidPhotoUrl(data.explorerUrl)
+        && data.expiresAtMs is number && data.expiresAtMs > 0
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidP2PMessage(data, orderId, msgId) {
+      return data.keys().hasAll([
+          'id',
+          'orderId',
+          'buyerUid',
+          'sellerUid',
+          'senderUid',
+          'senderName',
+          'senderRole',
+          'text',
+          'txHash',
+          'explorerUrl',
+          'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'orderId',
+          'buyerUid',
+          'sellerUid',
+          'senderUid',
+          'senderName',
+          'senderRole',
+          'text',
+          'txHash',
+          'explorerUrl',
+          'createdAt'
+        ])
+        && isValidId(data.id)
+        && data.id == msgId
+        && isValidId(data.orderId)
+        && data.orderId == orderId
+        && isValidId(data.buyerUid)
+        && isValidId(data.sellerUid)
+        && data.buyerUid != data.sellerUid
+        && isValidId(data.senderUid)
+        && data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 80
+        && hasValidMessageRole(data.senderRole)
+        && data.text is string && data.text.size() >= 1 && data.text.size() <= 500
+        && hasValidTxHash(data.txHash)
+        && hasValidPhotoUrl(data.explorerUrl)
+        && data.createdAt is timestamp;
+    }
+
+    // 4. Master Gate Helper (Parent Private Profile Exists)
+    function userProfileExists(userId) {
+      return exists(/databases/$(database)/documents/users/$(userId)/private/profile);
+    }
+
+    // 5. Server-Managed Admin Allowlist (Client Writes Strictly Forbidden)
+    match /admins/{adminId} {
+      allow get: if isVerifiedUser() && isValidId(adminId) && request.auth.uid == adminId;
+      allow list, create, update, delete: if false;
+    }
+
+    // 6. Split Collection: Owner-Only Private PII Profile
+    match /users/{userId}/private/{docId} {
+      allow get: if (isOwner(userId) || isAdmin())
+        && isValidId(userId)
+        && isValidId(docId)
+        && docId == 'profile';
+      allow list: if false;
+
+      // Clients MUST create with their own verified email and kycLevel == 'Unverified'
+      allow create: if isOwner(userId)
+        && isValidId(userId)
+        && isValidId(docId)
+        && docId == 'profile'
+        && isValidPrivateProfile(incoming(), userId)
+        && incoming().uid == request.auth.uid
+        && incoming().email == request.auth.token.email
+        && incoming().kycLevel == 'Unverified'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      // Action-Based Updates: regular owners CANNOT alter email or kycLevel; only verified admins can update kycLevel
+      allow update: if isVerifiedUser()
+        && isValidId(userId)
+        && isValidId(docId)
+        && docId == 'profile'
+        && isValidPrivateProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().email == existing().email
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (
+            isAdmin()
+            && incoming().diff(existing()).affectedKeys().hasOnly(['kycLevel', 'updatedAt'])
+          )
+          || (
+            isOwner(userId)
+            && incoming().kycLevel == existing().kycLevel
+            && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'handle', 'photoURL', 'updatedAt'])
+          )
+          || (
+            isOwner(userId)
+            && incoming().kycLevel == existing().kycLevel
+            && incoming().diff(existing()).affectedKeys().hasOnly(['walletProvider', 'primaryAddress', 'updatedAt'])
+          )
+          || (
+            isOwner(userId)
+            && incoming().kycLevel == existing().kycLevel
+            && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'handle', 'photoURL', 'walletProvider', 'primaryAddress', 'updatedAt'])
+          )
+        );
+
+      allow delete: if false;
+    }
+
+    // 7. Split Collection: Non-PII Public Trader Card
+    match /users/{userId}/public/{docId} {
+      allow get: if isVerifiedUser()
+        && isValidId(userId)
+        && isValidId(docId)
+        && docId == 'card';
+      allow list: if false;
+
+      allow create: if isOwner(userId)
+        && isValidId(userId)
+        && isValidId(docId)
+        && docId == 'card'
+        && isValidPublicProfile(incoming(), userId)
+        && incoming().uid == request.auth.uid
+        && incoming().kycLevel == 'Unverified'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && userProfileExists(userId);
+
+      allow update: if isVerifiedUser()
+        && isValidId(userId)
+        && isValidId(docId)
+        && docId == 'card'
+        && isValidPublicProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && userProfileExists(userId)
+        && (
+          (
+            isAdmin()
+            && incoming().diff(existing()).affectedKeys().hasOnly(['kycLevel', 'updatedAt'])
+          )
+          || (
+            isOwner(userId)
+            && incoming().kycLevel == existing().kycLevel
+            && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'handle', 'updatedAt'])
+          )
+        );
+
+      allow delete: if false;
+    }
+
+    // 8. Admin-Written, Owner-Readable Immutable Transaction Ledger Subcollection
+    match /users/{userId}/ledger/{txId} {
+      allow get: if (isOwner(userId) || isAdmin())
+        && isValidId(userId)
+        && isValidId(txId)
+        && resource.data.userId == userId
+        && userProfileExists(userId);
+
+      allow list: if isOwner(userId) && resource.data.userId == request.auth.uid;
+
+      allow create: if isAdmin()
+        && isValidId(userId)
+        && isValidId(txId)
+        && isValidLedgerEntry(incoming(), userId, txId)
+        && incoming().createdAt == request.time
+        && userProfileExists(userId);
+
+      allow update, delete: if false;
+    }
+
+    // 9. Live Multi-User P2P Marketplace Offers
+    match /p2p_offers/{offerId} {
+      allow get: if isVerifiedUser()
+        && isValidId(offerId)
+        && resource.data.status in ['active', 'paused', 'closed'];
+
+      allow list: if isVerifiedUser()
+        && resource.data.status in ['active', 'paused', 'closed'];
+
+      allow create: if isVerifiedUser()
+        && isValidId(offerId)
+        && isValidP2POffer(incoming(), offerId)
+        && incoming().ownerUid == request.auth.uid
+        && incoming().status == 'active'
+        && incoming().ordersCount == 0
+        && incoming().completionRate == 100
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && userProfileExists(request.auth.uid)
+        && incoming().kycVerified == (
+          get(/databases/$(database)/documents/users/$(request.auth.uid)/private/profile).data.kycLevel != 'Unverified'
+        );
+
+      allow update: if isVerifiedUser()
+        && isValidId(offerId)
+        && isValidP2POffer(incoming(), offerId)
+        && incoming().id == existing().id
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().side == existing().side
+        && incoming().asset == existing().asset
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (
+            isAdmin()
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'kycVerified',
+              'status',
+              'ordersCount',
+              'completionRate',
+              'updatedAt'
+            ])
+          )
+          || (
+            existing().ownerUid == request.auth.uid
+            && incoming().kycVerified == existing().kycVerified
+            && incoming().ordersCount == existing().ordersCount
+            && incoming().completionRate == existing().completionRate
+            && incoming().avgReleaseMins == existing().avgReleaseMins
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'network',
+              'priceNGN',
+              'availableCrypto',
+              'minNGN',
+              'maxNGN',
+              'paymentMethods',
+              'bankName',
+              'accountNumber',
+              'accountHolder',
+              'terms',
+              'status',
+              'advertiserEvmAddress',
+              'advertiserSolAddress',
+              'advertiserBtcAddress',
+              'updatedAt'
+            ])
+          )
+        );
+
+      allow delete: if false;
+    }
+
+    // 10. Participant-Only Live P2P Orders (On-Chain Settlement)
+    match /p2p_orders/{orderId} {
+      allow get: if isVerifiedUser()
+        && isValidId(orderId)
+        && (
+          resource.data.buyerUid == request.auth.uid
+          || resource.data.sellerUid == request.auth.uid
+          || isAdmin()
+        );
+
+      allow list: if isVerifiedUser()
+        && (
+          resource.data.buyerUid == request.auth.uid
+          || resource.data.sellerUid == request.auth.uid
+        );
+
+      allow create: if isVerifiedUser()
+        && isValidId(orderId)
+        && isValidP2POrder(incoming(), orderId)
+        && incoming().takerUid == request.auth.uid
+        && incoming().status == 'awaiting_payment'
+        && incoming().txHash == ''
+        && incoming().explorerUrl == ''
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && userProfileExists(request.auth.uid)
+        && exists(/databases/$(database)/documents/p2p_offers/$(incoming().offerId))
+        && get(/databases/$(database)/documents/p2p_offers/$(incoming().offerId)).data.status == 'active'
+        && incoming().offerOwnerUid == get(/databases/$(database)/documents/p2p_offers/$(incoming().offerId)).data.ownerUid
+        && incoming().asset == get(/databases/$(database)/documents/p2p_offers/$(incoming().offerId)).data.asset
+        && incoming().network == get(/databases/$(database)/documents/p2p_offers/$(incoming().offerId)).data.network;
+
+      // Terminal State Locking: completed and cancelled orders cannot be altered by clients
+      allow update: if isVerifiedUser()
+        && isValidId(orderId)
+        && isValidP2POrder(incoming(), orderId)
+        && existing().status in ['awaiting_payment', 'paid_verifying']
+        && incoming().id == existing().id
+        && incoming().offerId == existing().offerId
+        && incoming().offerOwnerUid == existing().offerOwnerUid
+        && incoming().takerUid == existing().takerUid
+        && incoming().buyerUid == existing().buyerUid
+        && incoming().sellerUid == existing().sellerUid
+        && incoming().buyerWalletAddress == existing().buyerWalletAddress
+        && incoming().sellerWalletAddress == existing().sellerWalletAddress
+        && incoming().side == existing().side
+        && incoming().asset == existing().asset
+        && incoming().network == existing().network
+        && incoming().fiatNGN == existing().fiatNGN
+        && incoming().cryptoAmount == existing().cryptoAmount
+        && incoming().unitPriceNGN == existing().unitPriceNGN
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Buyer marks fiat transfer sent
+          (
+            request.auth.uid == existing().buyerUid
+            && existing().status == 'awaiting_payment'
+            && incoming().status == 'paid_verifying'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+          )
+          // Seller executes real on-chain transfer and settles order with verified txHash + explorerUrl
+          || (
+            request.auth.uid == existing().sellerUid
+            && existing().status in ['awaiting_payment', 'paid_verifying']
+            && incoming().status == 'completed'
+            && incoming().txHash.size() >= 20
+            && incoming().explorerUrl.size() >= 8
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'txHash', 'explorerUrl', 'updatedAt'])
+          )
+          // Cancel before fiat confirmation (or admin dispute cancellation)
+          || (
+            (
+              ((request.auth.uid == existing().buyerUid || request.auth.uid == existing().sellerUid)
+                && existing().status == 'awaiting_payment')
+              || isAdmin()
+            )
+            && incoming().status == 'cancelled'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+          )
+        );
+
+      allow delete: if false;
+
+      // 11. Participant-Only P2P Order Chat Messages
+      match /messages/{msgId} {
+        allow get: if isVerifiedUser()
+          && isValidId(orderId)
+          && isValidId(msgId)
+          && (
+            resource.data.buyerUid == request.auth.uid
+            || resource.data.sellerUid == request.auth.uid
+            || isAdmin()
+          );
+
+        allow list: if isVerifiedUser()
+          && (
+            resource.data.buyerUid == request.auth.uid
+            || resource.data.sellerUid == request.auth.uid
+          );
+
+        allow create: if isVerifiedUser()
+          && isValidId(orderId)
+          && isValidId(msgId)
+          && isValidP2PMessage(incoming(), orderId, msgId)
+          && incoming().senderUid == request.auth.uid
+          && incoming().createdAt == request.time
+          && exists(/databases/$(database)/documents/p2p_orders/$(orderId))
+          && (
+            request.auth.uid == get(/databases/$(database)/documents/p2p_orders/$(orderId)).data.buyerUid
+            || request.auth.uid == get(/databases/$(database)/documents/p2p_orders/$(orderId)).data.sellerUid
+          )
+          && incoming().buyerUid == get(/databases/$(database)/documents/p2p_orders/$(orderId)).data.buyerUid
+          && incoming().sellerUid == get(/databases/$(database)/documents/p2p_orders/$(orderId)).data.sellerUid;
+
+        allow update, delete: if false;
+      }
+    }
+  }
+}

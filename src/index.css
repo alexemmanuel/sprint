@@ -1,0 +1,107 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --font-display: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-sans: "DM Sans", -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+/* Default Light Theme: Crisp Sprint Green & White */
+:root {
+  --bg-canvas: #F3F8F5;
+  --bg-surface: #FFFFFF;
+  --bg-elevated: #ECF5F0;
+  --bg-hover: #E2EFE8;
+  --border-subtle: #D8E6DE;
+  --border-strong: #BBD1C5;
+  --text-primary: #0A2016;
+  --text-secondary: #416052;
+  --text-muted: #668275;
+  --accent: #009951;
+  --accent-hover: #007E43;
+  --accent-fg: #FFFFFF;
+  --accent-soft: rgba(0, 153, 81, 0.1);
+  --header-bg: #008A4A;
+  --header-border: #00723D;
+  --header-sub-bg: #FFFFFF;
+  --sell: #DC2626;
+  --sell-hover: #B91C1C;
+  --warning: #D97706;
+}
+
+/* Dark Theme: Deep Obsidian-Emerald & Luminous Green */
+.dark {
+  --bg-canvas: #080E0B;
+  --bg-surface: #0F1814;
+  --bg-elevated: #16231D;
+  --bg-hover: #1D2E26;
+  --border-subtle: #1E3028;
+  --border-strong: #2C4339;
+  --text-primary: #F0F7F4;
+  --text-secondary: #92AEA1;
+  --text-muted: #627D71;
+  --accent: #0ECB81;
+  --accent-hover: #16DF91;
+  --accent-fg: #05160E;
+  --accent-soft: rgba(14, 203, 129, 0.13);
+  --header-bg: #0A1410;
+  --header-border: #1A2B23;
+  --header-sub-bg: #0F1814;
+  --sell: #F6465D;
+  --sell-hover: #FF586E;
+  --warning: #F59E0B;
+}
+
+@layer base {
+  html,
+  body {
+    background-color: var(--bg-canvas);
+    color: var(--text-primary);
+    font-family: var(--font-sans);
+    letter-spacing: 0.005em;
+    transition: background-color 180ms ease, color 180ms ease;
+  }
+
+  h1,
+  h2,
+  h3,
+  h4 {
+    font-family: var(--font-display);
+    text-wrap: balance;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Precision thin scrollbars adapting to Light & Dark theme */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: var(--bg-canvas);
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--border-strong);
+  border-radius: 3px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--text-muted);
+}
+
+/* Remove number input arrows */
+input[type="number"]::-webkit-inner-spin-button,
+input[type="number"]::-webkit-outer-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+
+input[type="number"] {
+  -moz-appearance: textfield;
+}

@@ -1,0 +1,6 @@
+{
+  "name": "KoraBit",
+  "description": "Cryptocurrency trading terminal with real-time charts, secure Web3 wallet integration, and Nigerian Naira P2P trading starting from ₦1,000.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

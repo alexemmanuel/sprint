@@ -1,0 +1,419 @@
+{
+  "entities": {
+    "AdminRole": {
+      "title": "AdminRole",
+      "description": "Server-managed admin registry (read-only for self-check, client writes forbidden).",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Admin Firebase Auth UID."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        }
+      },
+      "required": ["uid", "createdAt"]
+    },
+    "UserPrivateProfile": {
+      "title": "UserPrivateProfile",
+      "description": "Owner-only private user profile and PII synced with Google Authentication and connected wallet metadata.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Authentication user UID."
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "minLength": 3,
+          "maxLength": 254,
+          "description": "Verified Google account email address (PII, immutable from client)."
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 80,
+          "description": "User display name."
+        },
+        "handle": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 40,
+          "pattern": "^$|^@?[a-zA-Z0-9_.\\-]{1,39}$",
+          "description": "User handle."
+        },
+        "photoURL": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 512,
+          "pattern": "^$|^https://.*$",
+          "description": "HTTPS Google account profile picture URL."
+        },
+        "kycLevel": {
+          "type": "string",
+          "enum": ["Unverified", "Lv. 1 Standard", "Lv. 2 Advanced"],
+          "description": "Identity verification tier (must start Unverified; upgrades restricted to verified admins)."
+        },
+        "walletProvider": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 40,
+          "description": "Connected self-custody wallet provider name."
+        },
+        "primaryAddress": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 128,
+          "pattern": "^$|^[a-zA-Z0-9]{20,128}$",
+          "description": "Connected primary public wallet address."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the profile was first created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the profile was last updated."
+        }
+      },
+      "required": [
+        "uid",
+        "email",
+        "displayName",
+        "handle",
+        "photoURL",
+        "kycLevel",
+        "walletProvider",
+        "primaryAddress",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "UserPublicProfile": {
+      "title": "UserPublicProfile",
+      "description": "Non-PII public trader summary for verified P2P counterparty identification.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Owner Firebase Auth UID."
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 80,
+          "description": "Public trader display name."
+        },
+        "handle": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 40,
+          "pattern": "^$|^@?[a-zA-Z0-9_.\\-]{1,39}$",
+          "description": "Public trader handle."
+        },
+        "kycLevel": {
+          "type": "string",
+          "enum": ["Unverified", "Lv. 1 Standard", "Lv. 2 Advanced"],
+          "description": "Verification tier badge (upgrades restricted to verified admins)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp."
+        }
+      },
+      "required": ["uid", "displayName", "handle", "kycLevel", "createdAt", "updatedAt"]
+    },
+    "UserLedgerEntry": {
+      "title": "UserLedgerEntry",
+      "description": "Immutable admin/server-written wallet transaction ledger record readable only by its owner.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Unique transaction reference ID."
+        },
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Owner Firebase Auth UID."
+        },
+        "type": {
+          "type": "string",
+          "enum": [
+            "deposit",
+            "withdraw",
+            "transfer",
+            "p2p_buy",
+            "p2p_sell",
+            "fiat_deposit",
+            "fiat_sell",
+            "convert"
+          ],
+          "description": "Transaction category."
+        },
+        "asset": {
+          "type": "string",
+          "enum": ["BTC", "ETH", "SOL", "BNB", "XRP", "TRX", "USDT", "USDC"],
+          "description": "Crypto asset symbol."
+        },
+        "amount": {
+          "type": "number",
+          "description": "Positive transaction asset quantity."
+        },
+        "network": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 48,
+          "description": "Network or payment rail."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["Completed", "Processing", "Pending Payment"],
+          "description": "Settlement status."
+        },
+        "note": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 240,
+          "description": "Human-readable ledger note."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        }
+      },
+      "required": ["id", "userId", "type", "asset", "amount", "network", "status", "note", "createdAt"]
+    },
+    "P2POffer": {
+      "title": "P2POffer",
+      "description": "Live multi-user P2P advertisement published by a signed-in user with connected self-custody wallets.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "advertiserName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "advertiserHandle": { "type": "string", "minLength": 0, "maxLength": 40 },
+        "advertiserEvmAddress": { "type": "string", "minLength": 0, "maxLength": 128 },
+        "advertiserSolAddress": { "type": "string", "minLength": 0, "maxLength": 128 },
+        "advertiserBtcAddress": { "type": "string", "minLength": 0, "maxLength": 128 },
+        "kycVerified": { "type": "boolean" },
+        "side": { "type": "string", "enum": ["buy", "sell"] },
+        "asset": { "type": "string", "enum": ["USDT", "BTC", "ETH", "USDC"] },
+        "network": {
+          "type": "string",
+          "enum": ["ethereum", "base", "bsc", "arbitrum", "polygon", "optimism", "solana", "bitcoin"]
+        },
+        "priceNGN": { "type": "number" },
+        "availableCrypto": { "type": "number" },
+        "minNGN": { "type": "number" },
+        "maxNGN": { "type": "number" },
+        "paymentMethods": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "bankName": {
+          "type": "string",
+          "enum": ["Opay", "PalmPay", "Kuda Bank", "Moniepoint", "GTBank", "Access Bank", "Zenith Bank"]
+        },
+        "accountNumber": { "type": "string", "minLength": 6, "maxLength": 32 },
+        "accountHolder": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "terms": { "type": "string", "minLength": 0, "maxLength": 400 },
+        "ordersCount": { "type": "integer" },
+        "completionRate": { "type": "number" },
+        "avgReleaseMins": { "type": "number" },
+        "status": { "type": "string", "enum": ["active", "paused", "closed"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "ownerUid",
+        "advertiserName",
+        "advertiserHandle",
+        "advertiserEvmAddress",
+        "advertiserSolAddress",
+        "advertiserBtcAddress",
+        "kycVerified",
+        "side",
+        "asset",
+        "network",
+        "priceNGN",
+        "availableCrypto",
+        "minNGN",
+        "maxNGN",
+        "paymentMethods",
+        "bankName",
+        "accountNumber",
+        "accountHolder",
+        "terms",
+        "ordersCount",
+        "completionRate",
+        "avgReleaseMins",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "P2POrder": {
+      "title": "P2POrder",
+      "description": "Participant-isolated live P2P trade order with on-chain settlement txHash and explorer URL.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "offerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "offerOwnerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "takerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "buyerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "sellerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "buyerName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "sellerName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "buyerWalletAddress": { "type": "string", "minLength": 20, "maxLength": 128 },
+        "sellerWalletAddress": { "type": "string", "minLength": 20, "maxLength": 128 },
+        "side": { "type": "string", "enum": ["buy", "sell"] },
+        "asset": { "type": "string", "enum": ["USDT", "BTC", "ETH", "USDC"] },
+        "network": {
+          "type": "string",
+          "enum": ["ethereum", "base", "bsc", "arbitrum", "polygon", "optimism", "solana", "bitcoin"]
+        },
+        "fiatNGN": { "type": "number" },
+        "cryptoAmount": { "type": "number" },
+        "unitPriceNGN": { "type": "number" },
+        "paymentMethod": {
+          "type": "string",
+          "enum": ["Opay", "PalmPay", "Kuda Bank", "Moniepoint", "GTBank", "Access Bank", "Zenith Bank"]
+        },
+        "bankName": {
+          "type": "string",
+          "enum": ["Opay", "PalmPay", "Kuda Bank", "Moniepoint", "GTBank", "Access Bank", "Zenith Bank"]
+        },
+        "accountNumber": { "type": "string", "minLength": 6, "maxLength": 32 },
+        "accountHolder": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "status": {
+          "type": "string",
+          "enum": ["awaiting_payment", "paid_verifying", "completed", "cancelled"]
+        },
+        "txHash": { "type": "string", "minLength": 0, "maxLength": 128 },
+        "explorerUrl": { "type": "string", "minLength": 0, "maxLength": 512 },
+        "expiresAtMs": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "offerId",
+        "offerOwnerUid",
+        "takerUid",
+        "buyerUid",
+        "sellerUid",
+        "buyerName",
+        "sellerName",
+        "buyerWalletAddress",
+        "sellerWalletAddress",
+        "side",
+        "asset",
+        "network",
+        "fiatNGN",
+        "cryptoAmount",
+        "unitPriceNGN",
+        "paymentMethod",
+        "bankName",
+        "accountNumber",
+        "accountHolder",
+        "status",
+        "txHash",
+        "explorerUrl",
+        "expiresAtMs",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "P2PMessage": {
+      "title": "P2PMessage",
+      "description": "Participant-only real-time P2P chat message inside an order room.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "orderId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "buyerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "sellerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "senderUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "senderName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "senderRole": { "type": "string", "enum": ["buyer", "seller", "system"] },
+        "text": { "type": "string", "minLength": 1, "maxLength": 500 },
+        "txHash": { "type": "string", "minLength": 0, "maxLength": 128 },
+        "explorerUrl": { "type": "string", "minLength": 0, "maxLength": 512 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "orderId",
+        "buyerUid",
+        "sellerUid",
+        "senderUid",
+        "senderName",
+        "senderRole",
+        "text",
+        "txHash",
+        "explorerUrl",
+        "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/admins/{adminId}": {
+      "schema": { "$ref": "#/entities/AdminRole" },
+      "description": "Server-managed admin allowlist (client writes strictly forbidden)."
+    },
+    "/users/{userId}/private/{docId}": {
+      "schema": { "$ref": "#/entities/UserPrivateProfile" },
+      "description": "Private PII profile document isolated to the authenticated owner (docId = 'profile')."
+    },
+    "/users/{userId}/public/{docId}": {
+      "schema": { "$ref": "#/entities/UserPublicProfile" },
+      "description": "Non-PII public trader card (docId = 'card')."
+    },
+    "/users/{userId}/ledger/{txId}": {
+      "schema": { "$ref": "#/entities/UserLedgerEntry" },
+      "description": "Admin-written, owner-readable immutable transaction ledger subcollection."
+    },
+    "/p2p_offers/{offerId}": {
+      "schema": { "$ref": "#/entities/P2POffer" },
+      "description": "Live P2P advertisements published by signed-in users with wallet addresses."
+    },
+    "/p2p_orders/{orderId}": {
+      "schema": { "$ref": "#/entities/P2POrder" },
+      "description": "Participant-only P2P orders settled directly on-chain."
+    },
+    "/p2p_orders/{orderId}/messages/{msgId}": {
+      "schema": { "$ref": "#/entities/P2PMessage" },
+      "description": "Participant-only real-time chat messages per P2P order."
+    }
+  }
+}
