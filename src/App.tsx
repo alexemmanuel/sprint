@@ -28,6 +28,7 @@ import { WalletConnectModal } from './components/WalletConnectModal';
 import { LegalDocType, LegalModal } from './components/LegalModal';
 import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallButton';
 import { JarvisAssistant } from './components/JarvisAssistant';
+import { DAppBrowserView } from './components/DAppBrowserView';
 
 interface ToastItem {
   id: string;
@@ -343,6 +344,14 @@ export default function App() {
                 onEncryptVault={exchange.encryptAndSaveVault}
                 onUnlockVault={exchange.unlockDeviceVault}
                 onBroadcastTransfer={exchange.broadcastOnChainTransfer}
+              />
+            )}
+
+            {activeView === 'browser' && (
+              <DAppBrowserView
+                web3Wallet={exchange.web3Wallet}
+                onOpenWalletModal={() => setWalletModalOpen(true)}
+                onNotify={notify}
               />
             )}
           </>

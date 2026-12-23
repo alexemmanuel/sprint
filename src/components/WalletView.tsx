@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowDownLeft,
   ArrowLeftRight,
@@ -18,6 +18,8 @@ import {
 } from 'lucide-react';
 import {
   ASSET_NETWORKS,
+  USDT_TO_NGN_RATE,
+  calculateCryptoPlatformFeeNgn,
   formatFiat,
   formatUSD,
   usdToFiat,
@@ -39,6 +41,7 @@ import {
   LiveOnChainBalances,
   LiveSendAsset,
   LiveSendNetworkId,
+  fetchCommissionQuote,
 } from '../utils/onChain';
 import { LiveChainPanel } from './LiveChainPanel';
 
@@ -85,11 +88,17 @@ interface WalletViewProps {
 function readLiveChainBalance(
   liveBalances: LiveOnChainBalances | null,
   asset: CryptoSymbol,
-  chainId: P2PSettlementNetwork
+  chainId: LiveSendNetworkId
 ): string | null {
   if (!liveBalances) return null;
   if (chainId === 'bitcoin') return liveBalances.bitcoin?.balance ?? null;
   if (chainId === 'solana') return liveBalances.solana?.balance ?? null;
+  if (chainId === 'tron') {
+    if (!liveBalances.tron || liveBalances.tron.error) return null;
+    return asset === 'USDT' ? liveBalances.tron.usdtBalance : liveBalances.tron.balance;
+  }
+  if (chainId === 'sui') return liveBalances.sui?.error ? null : liveBalances.sui?.balance ?? null;
+  if (chainId === 'xrp') return liveBalances.xrp?.error ? null : liveBalances.xrp?.balance ?? null;
   const evmRow = liveBalances.evm[chainId];
   if (!evmRow || evmRow.error) return null;
   if (asset === 'USDT') return evmRow.usdtBalance;
@@ -184,6 +193,11 @@ export const WalletView: React.FC<WalletViewProps> = ({
   const [withdrawResult, setWithdrawResult] = useState<BroadcastResult | null>(null);
   const [withdrawVaultPass, setWithdrawVaultPass] = useState('');
   const [withdrawUnlockBusy, setWithdrawUnlockBusy] = useState(false);
+  const [withdrawFeeQuote, setWithdrawFeeQuote] = useState<{
+    active: boolean;
+    feeNgn: number;
+    feeUsd: number;
+  }>({ active: false, feeNgn: 0, feeUsd: 0 });
 
   // Transfer fields
   const [transferFrom, setTransferFrom] = useState<'funding' | 'trading'>('funding');
@@ -200,6 +214,29 @@ export const WalletView: React.FC<WalletViewProps> = ({
     for (const m of markets) map[m.base] = m.price;
     return map;
   }, [markets]);
+
+  useEffect(() => {
+    if (modalMode !== 'withdraw') return;
+    const qty = Number(withdrawAmt);
+    const assetPrice =
+      modalAsset === 'USDT' || modalAsset === 'USDC' ? 1 : priceMap[modalAsset] ?? 0;
+    const txNgn =
+      Number.isFinite(qty) && qty > 0 && assetPrice > 0 ? qty * assetPrice * USDT_TO_NGN_RATE : 0;
+    if (txNgn <= 0) {
+      setWithdrawFeeQuote({ active: false, feeNgn: 0, feeUsd: 0 });
+      return;
+    }
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      void fetchCommissionQuote(txNgn).then((q) => {
+        if (!cancelled) setWithdrawFeeQuote(q);
+      });
+    }, 200);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [modalMode, modalAsset, withdrawAmt, priceMap]);
 
   const totals = useMemo(() => {
     let funding = 0;
@@ -250,8 +287,13 @@ export const WalletView: React.FC<WalletViewProps> = ({
     if (activeNetworkObj.id === 'BTC_SEGWIT') return web3Wallet.accounts.btcNativeSegwit;
     if (activeNetworkObj.id === 'BTC_LEGACY') return web3Wallet.accounts.btcLegacy;
     if (activeNetworkObj.id === 'SOL') return web3Wallet.accounts.solAddress;
+    if (activeNetworkObj.id === 'TRC20' || activeNetworkObj.id === 'TRON') {
+      return web3Wallet.accounts.trxAddress || '';
+    }
+    if (activeNetworkObj.id === 'SUI') return web3Wallet.accounts.suiAddress || '';
+    if (activeNetworkObj.id === 'XRP') return web3Wallet.accounts.xrpAddress || '';
     if (
-      ['ERC20', 'BASE', 'BEP20', 'ARBITRUM', 'POLYGON', 'OPTIMISM'].includes(
+      ['ERC20', 'BASE', 'ROBINHOOD', 'AVAX', 'BEP20', 'ARBITRUM', 'POLYGON', 'OPTIMISM'].includes(
         activeNetworkObj.id
       )
     ) {
@@ -1192,6 +1234,12 @@ export const WalletView: React.FC<WalletViewProps> = ({
                               setWithdrawAddr(web3Wallet.accounts.btcNativeSegwit);
                             } else if (activeNetworkObj.id === 'SOL') {
                               setWithdrawAddr(web3Wallet.accounts.solAddress);
+                            } else if (activeNetworkObj.id === 'TRC20' || activeNetworkObj.id === 'TRON') {
+                              setWithdrawAddr(web3Wallet.accounts.trxAddress || '');
+                            } else if (activeNetworkObj.id === 'SUI') {
+                              setWithdrawAddr(web3Wallet.accounts.suiAddress || '');
+                            } else if (activeNetworkObj.id === 'XRP') {
+                              setWithdrawAddr(web3Wallet.accounts.xrpAddress || '');
                             } else {
                               setWithdrawAddr(web3Wallet.accounts.evmAddress);
                             }
@@ -1252,9 +1300,37 @@ export const WalletView: React.FC<WalletViewProps> = ({
                       </label>
                     )}
 
-                    <div className="flex items-center justify-between text-xs pt-2 border-t border-[var(--border-subtle)] font-mono tabular-nums">
-                      <span className="font-sans text-[var(--text-secondary)]">Live Network Fee</span>
-                      <span className="text-[var(--text-primary)]">{activeNetworkObj.feeLabel}</span>
+                    <div className="flex flex-col gap-1.5 text-xs pt-2 border-t border-[var(--border-subtle)] font-mono tabular-nums">
+                      <div className="flex items-center justify-between">
+                        <span className="font-sans text-[var(--text-secondary)]">Live Network Fee</span>
+                        <span className="text-[var(--text-primary)]">{activeNetworkObj.feeLabel}</span>
+                      </div>
+                      {(() => {
+                        const qty = Number(withdrawAmt);
+                        const assetPrice =
+                          modalAsset === 'USDT' || modalAsset === 'USDC'
+                            ? 1
+                            : markets.find((m) => m.base === modalAsset)?.price ?? 0;
+                        const txNgn =
+                          Number.isFinite(qty) && qty > 0 && assetPrice > 0
+                            ? qty * assetPrice * USDT_TO_NGN_RATE
+                            : 0;
+                        const feeInfo = calculateCryptoPlatformFeeNgn(txNgn, withdrawFeeQuote);
+                        return (
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-sans text-[var(--text-secondary)]">
+                              Service Fee
+                            </span>
+                            <span className="text-[var(--text-primary)]">
+                              {txNgn > 0 && feeInfo.feeNgn > 0
+                                ? `₦${feeInfo.feeNgn.toLocaleString()}`
+                                : withdrawFeeQuote.active
+                                ? 'Calculated on confirm'
+                                : '₦0'}
+                            </span>
+                          </div>
+                        );
+                      })()}
                     </div>
 
                     {withdrawResult && (

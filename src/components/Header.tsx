@@ -24,6 +24,7 @@ const NAV_ITEMS: Array<{ id: AppView; label: string }> = [
   { id: 'p2p', label: 'P2P' },
   { id: 'markets', label: 'Markets' },
   { id: 'wallet', label: 'Wallet' },
+  { id: 'browser', label: 'Browser' },
 ];
 
 export const Header: React.FC<HeaderProps> = ({

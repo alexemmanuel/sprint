@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   ExternalLink,
   KeyRound,
@@ -15,7 +15,12 @@ import {
   LiveOnChainBalances,
   LiveSendAsset,
   LiveSendNetworkId,
+  TreasuryFeeConfig,
+  computeTieredOnChainFee,
+  fetchCommissionQuote,
+  fetchTreasuryFeeConfig,
 } from '../utils/onChain';
+import { USDT_TO_NGN_RATE } from '../data/markets';
 
 interface LiveChainPanelProps {
   web3Wallet: ConnectedWeb3Wallet;
@@ -44,12 +49,17 @@ const NETWORK_OPTIONS: Array<{
 }> = [
   { id: 'ethereum', label: 'Ethereum Mainnet', nativeSymbol: 'ETH', supportsUsdt: true, supportsUsdc: true },
   { id: 'base', label: 'Base', nativeSymbol: 'ETH', supportsUsdt: false, supportsUsdc: true },
+  { id: 'robinhood', label: 'Robinhood Chain (4663)', nativeSymbol: 'ETH', supportsUsdt: false, supportsUsdc: false },
+  { id: 'avalanche', label: 'Avalanche C-Chain', nativeSymbol: 'AVAX', supportsUsdt: true, supportsUsdc: true },
   { id: 'bsc', label: 'BNB Smart Chain', nativeSymbol: 'BNB', supportsUsdt: true, supportsUsdc: true },
   { id: 'arbitrum', label: 'Arbitrum One', nativeSymbol: 'ETH', supportsUsdt: true, supportsUsdc: true },
   { id: 'polygon', label: 'Polygon PoS', nativeSymbol: 'POL', supportsUsdt: true, supportsUsdc: true },
   { id: 'optimism', label: 'OP Mainnet', nativeSymbol: 'ETH', supportsUsdt: true, supportsUsdc: true },
   { id: 'solana', label: 'Solana Mainnet', nativeSymbol: 'SOL', supportsUsdt: false, supportsUsdc: false },
   { id: 'bitcoin', label: 'Bitcoin (SegWit bc1q)', nativeSymbol: 'BTC', supportsUsdt: false, supportsUsdc: false },
+  { id: 'tron', label: 'TRON Mainnet (TRX / TRC-20)', nativeSymbol: 'TRX', supportsUsdt: true, supportsUsdc: false },
+  { id: 'sui', label: 'Sui Mainnet (GraphQL)', nativeSymbol: 'SUI', supportsUsdt: false, supportsUsdc: false },
+  { id: 'xrp', label: 'XRP Ledger Mainnet', nativeSymbol: 'XRP', supportsUsdt: false, supportsUsdc: false },
 ];
 
 export const LiveChainPanel: React.FC<LiveChainPanelProps> = ({
@@ -74,10 +84,77 @@ export const LiveChainPanel: React.FC<LiveChainPanelProps> = ({
   const [sendAmount, setSendAmount] = useState('');
   const [sendBusy, setSendBusy] = useState(false);
   const [lastBroadcast, setLastBroadcast] = useState<BroadcastResult | null>(null);
+  const [treasuryConfig, setTreasuryConfig] = useState<TreasuryFeeConfig | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    void fetchTreasuryFeeConfig().then((cfg) => {
+      if (!cancelled) setTreasuryConfig(cfg);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const isSprintWallet = web3Wallet.providerId === 'sprint' && web3Wallet.walletType !== 'external';
   const hasUnlockedKeys = Boolean(web3Wallet.privateKeys);
   const selectedNetCfg = NETWORK_OPTIONS.find((n) => n.id === sendNetwork) || NETWORK_OPTIONS[0];
+  const hasChainTreasury = Boolean(
+    treasuryConfig &&
+      (sendNetwork === 'solana'
+        ? treasuryConfig.addresses.solana
+        : sendNetwork === 'bitcoin'
+        ? treasuryConfig.addresses.bitcoin
+        : sendNetwork === 'tron'
+        ? treasuryConfig.addresses.tron
+        : sendNetwork === 'sui'
+        ? treasuryConfig.addresses.sui
+        : sendNetwork === 'xrp'
+        ? treasuryConfig.addresses.xrp
+        : treasuryConfig.addresses.evm)
+  );
+  const missingLegacyChainKey =
+    (sendNetwork === 'tron' && !web3Wallet.accounts.trxAddress) ||
+    (sendNetwork === 'sui' && !web3Wallet.accounts.suiAddress) ||
+    (sendNetwork === 'xrp' && !web3Wallet.accounts.xrpAddress);
+  const [liveFeeQuote, setLiveFeeQuote] = useState<{ feeNgn: number; feeUsd: number } | null>(null);
+
+  useEffect(() => {
+    const qty = Number(sendAmount);
+    if (!Number.isFinite(qty) || qty <= 0) {
+      setLiveFeeQuote(null);
+      return;
+    }
+    const approxSpotUsd = sendAsset === 'USDT' || sendAsset === 'USDC' ? 1 : 0;
+    if (approxSpotUsd <= 0) {
+      setLiveFeeQuote(null);
+      return;
+    }
+    let cancelled = false;
+    const txNgn = qty * approxSpotUsd * USDT_TO_NGN_RATE;
+    const timer = window.setTimeout(() => {
+      void fetchCommissionQuote(txNgn).then((q) => {
+        if (!cancelled) {
+          setLiveFeeQuote(q.active && q.feeNgn > 0 ? { feeNgn: q.feeNgn, feeUsd: q.feeUsd } : null);
+        }
+      });
+    }, 200);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [sendAmount, sendAsset]);
+
+  const parsedSendAmt = Number(sendAmount);
+  const feePreview = treasuryConfig
+    ? computeTieredOnChainFee(
+        sendNetwork,
+        sendAsset,
+        Number.isFinite(parsedSendAmt) && parsedSendAmt > 0 ? parsedSendAmt : 0,
+        undefined,
+        liveFeeQuote
+      )
+    : null;
 
   const handleVaultSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -126,7 +203,7 @@ export const LiveChainPanel: React.FC<LiveChainPanelProps> = ({
               Live Mainnet Balances &amp; Real On-Chain Signing
             </div>
             <div className="text-[11px] text-[var(--text-muted)]">
-              BIP-39 / BIP-44 / BIP-84 / SLIP-0010 · MetaMask, Phantom &amp; Bitcoin compatible
+              8 EVM chains (incl. Base, Robinhood, Avalanche) · Solana · Bitcoin · TRON · Sui · XRP
             </div>
           </div>
         </div>
@@ -234,10 +311,12 @@ export const LiveChainPanel: React.FC<LiveChainPanelProps> = ({
                 <div className="text-xs font-mono font-bold tabular-nums text-[var(--text-primary)]">
                   {row.nativeBalance} {row.nativeSymbol}
                 </div>
-                <div className="text-[10px] font-mono text-[var(--text-muted)] flex items-center gap-2">
-                  {netId !== 'base' && <span>USDT {row.usdtBalance}</span>}
-                  <span>USDC {row.usdcBalance}</span>
-                </div>
+                {netId !== 'robinhood' && (
+                  <div className="text-[10px] font-mono text-[var(--text-muted)] flex items-center gap-2">
+                    {netId !== 'base' && <span>USDT {row.usdtBalance}</span>}
+                    <span>USDC {row.usdcBalance}</span>
+                  </div>
+                )}
               </>
             )}
           </div>
@@ -285,6 +364,64 @@ export const LiveChainPanel: React.FC<LiveChainPanelProps> = ({
             )}
           </div>
         )}
+        {liveBalances?.tron && (
+          <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-md p-2.5 flex flex-col gap-1">
+            <div className="flex items-center justify-between text-[11px]">
+              <span className="font-semibold text-[var(--text-primary)]">TRON Mainnet</span>
+              <span className="font-mono text-[10px] text-[var(--text-muted)]">TRX</span>
+            </div>
+            {liveBalances.tron.error ? (
+              <div className="text-[10px] text-[var(--warning)] truncate" title={liveBalances.tron.error}>
+                API temporarily unavailable
+              </div>
+            ) : (
+              <>
+                <div className="text-xs font-mono font-bold tabular-nums text-[var(--text-primary)]">
+                  {liveBalances.tron.balance} TRX
+                </div>
+                <div className="text-[10px] font-mono text-[var(--text-muted)]">
+                  USDT (TRC-20) {liveBalances.tron.usdtBalance}
+                </div>
+              </>
+            )}
+          </div>
+        )}
+
+        {liveBalances?.sui && (
+          <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-md p-2.5 flex flex-col gap-1">
+            <div className="flex items-center justify-between text-[11px]">
+              <span className="font-semibold text-[var(--text-primary)]">Sui Mainnet</span>
+              <span className="font-mono text-[10px] text-[var(--text-muted)]">SUI</span>
+            </div>
+            {liveBalances.sui.error ? (
+              <div className="text-[10px] text-[var(--warning)] truncate" title={liveBalances.sui.error}>
+                GraphQL temporarily unavailable
+              </div>
+            ) : (
+              <div className="text-xs font-mono font-bold tabular-nums text-[var(--text-primary)]">
+                {liveBalances.sui.balance} SUI
+              </div>
+            )}
+          </div>
+        )}
+
+        {liveBalances?.xrp && (
+          <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-md p-2.5 flex flex-col gap-1">
+            <div className="flex items-center justify-between text-[11px]">
+              <span className="font-semibold text-[var(--text-primary)]">XRP Ledger</span>
+              <span className="font-mono text-[10px] text-[var(--text-muted)]">XRP</span>
+            </div>
+            {liveBalances.xrp.error ? (
+              <div className="text-[10px] text-[var(--warning)] truncate" title={liveBalances.xrp.error}>
+                RPC temporarily unavailable
+              </div>
+            ) : (
+              <div className="text-xs font-mono font-bold tabular-nums text-[var(--text-primary)]">
+                {liveBalances.xrp.balance} XRP
+              </div>
+            )}
+          </div>
+        )}
       </div>
 
       {/* Real Client-Signed On-Chain Send Form */}
@@ -323,11 +460,21 @@ export const LiveChainPanel: React.FC<LiveChainPanelProps> = ({
                 className="px-2.5 py-2 text-xs bg-[var(--bg-canvas)] border border-[var(--border-strong)] rounded-md text-[var(--text-primary)]"
               >
                 <option value="NATIVE">{selectedNetCfg.nativeSymbol} (Native)</option>
-                {selectedNetCfg.supportsUsdt && <option value="USDT">USDT (ERC-20 / BEP-20)</option>}
+                {selectedNetCfg.supportsUsdt && (
+                  <option value="USDT">
+                    {sendNetwork === 'tron' ? 'USDT (TRC-20)' : 'USDT (ERC-20 / BEP-20)'}
+                  </option>
+                )}
                 {selectedNetCfg.supportsUsdc && <option value="USDC">USDC (ERC-20 / BEP-20)</option>}
               </select>
             </label>
           </div>
+
+          {missingLegacyChainKey && (
+            <div className="text-[11px] text-[var(--warning)] bg-[var(--warning)]/10 border border-[var(--warning)]/30 rounded px-2.5 py-2">
+              This wallet was unlocked before {selectedNetCfg.label} support was added. Re-import your seed phrase locally to enable {selectedNetCfg.nativeSymbol} receiving and sending.
+            </div>
+          )}
 
           <label className="flex flex-col gap-1 text-[11px] text-[var(--text-secondary)]">
             <span>Recipient Address</span>
@@ -340,6 +487,12 @@ export const LiveChainPanel: React.FC<LiveChainPanelProps> = ({
                   ? 'bc1q... / 1... / 3...'
                   : sendNetwork === 'solana'
                   ? 'Solana Base58 address'
+                  : sendNetwork === 'tron'
+                  ? 'T... (TRON Base58 address)'
+                  : sendNetwork === 'sui'
+                  ? '0x... (66-char Sui address)'
+                  : sendNetwork === 'xrp'
+                  ? 'r... (XRP classic address)'
                   : '0x...'
               }
               required
@@ -360,6 +513,19 @@ export const LiveChainPanel: React.FC<LiveChainPanelProps> = ({
               className="px-3 py-2 text-xs font-mono bg-[var(--bg-canvas)] border border-[var(--border-strong)] rounded-md text-[var(--text-primary)]"
             />
           </label>
+
+          {hasChainTreasury && feePreview && treasuryConfig && (treasuryConfig.feeActive || feePreview.feeNgn > 0) && (
+            <div className="text-[11px] text-[var(--text-secondary)] font-mono flex items-center justify-between gap-2 px-1">
+              <span>Service Fee:</span>
+              <span className="text-[var(--text-primary)]">
+                {feePreview.feeNgn <= 0
+                  ? 'Calculated on confirm'
+                  : feePreview.activeForDust
+                  ? `₦${feePreview.feeNgn.toLocaleString()} (≈ ${feePreview.amountStr} ${feePreview.symbol})`
+                  : '₦0 (below dust minimum)'}
+              </span>
+            </div>
+          )}
 
           <button
             type="submit"

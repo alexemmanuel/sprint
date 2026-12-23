@@ -20,7 +20,54 @@ export const USDT_TO_NGN_RATE = 1645;
 export const MIN_USDT_FIAT_NGN = 1000;
 export const MIN_CONVERT_BTC_NGN = 10000;
 export const MIN_CONVERT_OTHER_NGN = 5000;
-export const PLATFORM_FEE_NGN = 50;
+export const PLATFORM_FEE_NGN = 0;
+
+export function calculatePaystackPassThrough(targetNgn: number): {
+  paystackFeeNgn: number;
+  totalNgn: number;
+} {
+  const targetKobo = Math.max(0, Math.round(targetNgn * 100));
+  if (targetKobo === 0) return { paystackFeeNgn: 0, totalNgn: 0 };
+  let grossKobo = Math.ceil(targetKobo / 0.985);
+  if (grossKobo >= 250_000) {
+    grossKobo = Math.ceil((targetKobo + 10_000) / 0.985);
+    if (grossKobo - targetKobo > 200_000) {
+      grossKobo = targetKobo + 200_000;
+    }
+  }
+  const paystackFeeKobo = Math.max(0, grossKobo - targetKobo);
+  return {
+    paystackFeeNgn: Number((paystackFeeKobo / 100).toFixed(2)),
+    totalNgn: Number((grossKobo / 100).toFixed(2)),
+  };
+}
+
+export function calculateCryptoPlatformFeeNgn(
+  amountNgn: number,
+  quotedFee?: { feeNgn: number; feeUsd: number } | null
+): {
+  feeNgn: number;
+  feeUsd: number;
+  tierLabel: string;
+} {
+  if (!Number.isFinite(amountNgn) || amountNgn <= 0) {
+    return { feeNgn: 0, feeUsd: 0, tierLabel: 'Service fee' };
+  }
+  if (
+    quotedFee &&
+    Number.isFinite(quotedFee.feeNgn) &&
+    quotedFee.feeNgn >= 0 &&
+    Number.isFinite(quotedFee.feeUsd) &&
+    quotedFee.feeUsd >= 0
+  ) {
+    return {
+      feeNgn: Math.round(quotedFee.feeNgn),
+      feeUsd: quotedFee.feeUsd,
+      tierLabel: 'Service fee',
+    };
+  }
+  return { feeNgn: 0, feeUsd: 0, tierLabel: 'Service fee' };
+}
 
 export const FIAT_CURRENCY_LIST: FiatCurrencyCode[] = ['USD', 'NGN', 'GHS', 'KES', 'GBP', 'EUR'];
 
@@ -392,7 +439,13 @@ export function getDepositAddress(_asset: CryptoSymbol, _network: string): strin
 
 export interface NetworkOptionMeta {
   id: string;
-  chainId: P2PSettlementNetwork;
+  chainId:
+    | P2PSettlementNetwork
+    | 'robinhood'
+    | 'avalanche'
+    | 'tron'
+    | 'sui'
+    | 'xrp';
   sendAsset: 'NATIVE' | 'USDT' | 'USDC';
   label: string;
   feeLabel: string;
@@ -441,8 +494,10 @@ export const P2P_ASSET_NETWORKS: Record<
 // Only real, live mainnet networks supported by self-custody BIP-39 derivation + live RPC broadcast
 export const ASSET_NETWORKS: Record<CryptoSymbol, NetworkOptionMeta[]> = {
   USDT: [
+    { id: 'TRC20', chainId: 'tron', sendAsset: 'USDT', label: 'TRON (TRC20)', feeLabel: 'TRX energy/bandwidth', mins: '~30 secs' },
     { id: 'ARBITRUM', chainId: 'arbitrum', sendAsset: 'USDT', label: 'Arbitrum One (USDT)', feeLabel: 'ETH gas (~$0.05)', mins: '~15 secs' },
     { id: 'BEP20', chainId: 'bsc', sendAsset: 'USDT', label: 'BNB Smart Chain (BEP20)', feeLabel: 'BNB gas (~$0.05)', mins: '~15 secs' },
+    { id: 'AVAX', chainId: 'avalanche', sendAsset: 'USDT', label: 'Avalanche C-Chain (USDT)', feeLabel: 'AVAX gas (~$0.03)', mins: '~15 secs' },
     { id: 'POLYGON', chainId: 'polygon', sendAsset: 'USDT', label: 'Polygon PoS (USDT)', feeLabel: 'POL gas (~$0.01)', mins: '~15 secs' },
     { id: 'OPTIMISM', chainId: 'optimism', sendAsset: 'USDT', label: 'OP Mainnet (USDT)', feeLabel: 'ETH gas (~$0.05)', mins: '~15 secs' },
     { id: 'ERC20', chainId: 'ethereum', sendAsset: 'USDT', label: 'Ethereum (ERC20)', feeLabel: 'ETH gas (live)', mins: '~1 min' },
@@ -451,6 +506,7 @@ export const ASSET_NETWORKS: Record<CryptoSymbol, NetworkOptionMeta[]> = {
     { id: 'BASE', chainId: 'base', sendAsset: 'USDC', label: 'Base (USDC)', feeLabel: 'ETH gas (~$0.02)', mins: '~15 secs' },
     { id: 'ARBITRUM', chainId: 'arbitrum', sendAsset: 'USDC', label: 'Arbitrum One (USDC)', feeLabel: 'ETH gas (~$0.05)', mins: '~15 secs' },
     { id: 'BEP20', chainId: 'bsc', sendAsset: 'USDC', label: 'BNB Smart Chain (BEP20)', feeLabel: 'BNB gas (~$0.05)', mins: '~15 secs' },
+    { id: 'AVAX', chainId: 'avalanche', sendAsset: 'USDC', label: 'Avalanche C-Chain (USDC)', feeLabel: 'AVAX gas (~$0.03)', mins: '~15 secs' },
     { id: 'POLYGON', chainId: 'polygon', sendAsset: 'USDC', label: 'Polygon PoS (USDC)', feeLabel: 'POL gas (~$0.01)', mins: '~15 secs' },
     { id: 'OPTIMISM', chainId: 'optimism', sendAsset: 'USDC', label: 'OP Mainnet (USDC)', feeLabel: 'ETH gas (~$0.05)', mins: '~15 secs' },
     { id: 'ERC20', chainId: 'ethereum', sendAsset: 'USDC', label: 'Ethereum (ERC20)', feeLabel: 'ETH gas (live)', mins: '~1 min' },
@@ -460,6 +516,7 @@ export const ASSET_NETWORKS: Record<CryptoSymbol, NetworkOptionMeta[]> = {
   ],
   ETH: [
     { id: 'BASE', chainId: 'base', sendAsset: 'NATIVE', label: 'Base Network (ETH)', feeLabel: 'ETH gas (~$0.01)', mins: '~15 secs' },
+    { id: 'ROBINHOOD', chainId: 'robinhood', sendAsset: 'NATIVE', label: 'Robinhood Chain (ETH · 4663)', feeLabel: 'ETH gas (live)', mins: '~10 secs' },
     { id: 'ARBITRUM', chainId: 'arbitrum', sendAsset: 'NATIVE', label: 'Arbitrum One (ETH)', feeLabel: 'ETH gas (~$0.03)', mins: '~15 secs' },
     { id: 'OPTIMISM', chainId: 'optimism', sendAsset: 'NATIVE', label: 'OP Mainnet (ETH)', feeLabel: 'ETH gas (~$0.03)', mins: '~15 secs' },
     { id: 'ERC20', chainId: 'ethereum', sendAsset: 'NATIVE', label: 'Ethereum Mainnet (ETH)', feeLabel: 'ETH gas (live)', mins: '~1 min' },
@@ -470,6 +527,10 @@ export const ASSET_NETWORKS: Record<CryptoSymbol, NetworkOptionMeta[]> = {
   BNB: [
     { id: 'BEP20', chainId: 'bsc', sendAsset: 'NATIVE', label: 'BNB Smart Chain (BNB)', feeLabel: 'BNB gas (~$0.03)', mins: '~15 secs' },
   ],
-  XRP: [],
-  TRX: [],
+  XRP: [
+    { id: 'XRP', chainId: 'xrp', sendAsset: 'NATIVE', label: 'XRP Ledger Mainnet (XRP)', feeLabel: '~0.000012 XRP', mins: '~5 secs' },
+  ],
+  TRX: [
+    { id: 'TRON', chainId: 'tron', sendAsset: 'NATIVE', label: 'TRON Mainnet (TRX)', feeLabel: 'Bandwidth / ~1 TRX', mins: '~30 secs' },
+  ],
 };

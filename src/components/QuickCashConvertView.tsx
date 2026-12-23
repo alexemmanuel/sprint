@@ -24,6 +24,8 @@ import {
   MIN_USDT_FIAT_NGN,
   PLATFORM_FEE_NGN,
   USDT_TO_NGN_RATE,
+  calculateCryptoPlatformFeeNgn,
+  calculatePaystackPassThrough,
   fiatToUsd,
   formatFiat,
   formatUSD,
@@ -41,9 +43,11 @@ import {
   WalletBalance,
   WalletTransaction,
 } from '../types/exchange';
+import { fetchCommissionQuote } from '../utils/onChain';
 import { ActionResult } from '../hooks/useExchangeState';
 import { auth } from '../firebase';
 import { CoinIcon } from './CoinIcon';
+import { MemeTokenSwapModal } from './MemeTokenSwapModal';
 
 function isSafePaystackUrl(rawUrl: string): boolean {
   try {
@@ -87,13 +91,15 @@ interface QuickCashConvertViewProps {
     usdtAmount: number,
     fiatCode: FiatCurrencyCode,
     paymentMethod: string,
-    payoutAccount: string
+    payoutAccount: string,
+    quotedFee?: { feeNgn: number; feeUsd: number } | null
   ) => ActionResult;
   onConvertCrypto: (
     fromAsset: CryptoSymbol,
     toAsset: CryptoSymbol,
     fromAmount: number,
-    fiatCode: FiatCurrencyCode
+    fiatCode: FiatCurrencyCode,
+    quotedFee?: { feeNgn: number; feeUsd: number } | null
   ) => ActionResult;
   onNotify: (msg: string, tone: 'success' | 'error') => void;
   onOpenTradeChart: (symbol: string) => void;
@@ -196,6 +202,7 @@ export const QuickCashConvertView: React.FC<QuickCashConvertViewProps> = ({
     authorizationUrl: string;
     subtotalNgn: number;
     platformFeeNgn: number;
+    paystackFeeNgn: number;
     totalNgn: number;
     creditUsdt: number;
   } | null>(null);
@@ -312,8 +319,13 @@ export const QuickCashConvertView: React.FC<QuickCashConvertViewProps> = ({
     if (activeDepositNetwork.id === 'BTC_SEGWIT') return web3Wallet.accounts.btcNativeSegwit;
     if (activeDepositNetwork.id === 'BTC_LEGACY') return web3Wallet.accounts.btcLegacy;
     if (activeDepositNetwork.id === 'SOL') return web3Wallet.accounts.solAddress;
+    if (activeDepositNetwork.id === 'TRC20' || activeDepositNetwork.id === 'TRON') {
+      return web3Wallet.accounts.trxAddress || '';
+    }
+    if (activeDepositNetwork.id === 'SUI') return web3Wallet.accounts.suiAddress || '';
+    if (activeDepositNetwork.id === 'XRP') return web3Wallet.accounts.xrpAddress || '';
     if (
-      ['ERC20', 'BASE', 'BEP20', 'ARBITRUM', 'POLYGON', 'OPTIMISM'].includes(
+      ['ERC20', 'BASE', 'ROBINHOOD', 'AVAX', 'BEP20', 'ARBITRUM', 'POLYGON', 'OPTIMISM'].includes(
         activeDepositNetwork.id
       )
     ) {
@@ -330,6 +342,11 @@ export const QuickCashConvertView: React.FC<QuickCashConvertViewProps> = ({
   const computedUsdtFiat =
     usdtInputUnit === 'fiat' ? safeUsdtInput : usdToFiat(safeUsdtInput, selectedFiat);
   const computedUsdtNgn = computedUsdtQty * USDT_TO_NGN_RATE;
+  const subtotalPaystackNgn = Math.round(computedUsdtNgn);
+  const paystackPassThrough = calculatePaystackPassThrough(subtotalPaystackNgn + serviceFeeNgn);
+  const paystackGatewayFeeNgn = paystackPassThrough.paystackFeeNgn;
+  const paystackTotalNgn = paystackPassThrough.totalNgn;
+  const paystackGatewayFeeFiat = usdToFiat(ngnToUsd(paystackGatewayFeeNgn), selectedFiat);
   const isUsdtBelowMin = safeUsdtInput > 0 && computedUsdtNgn + 2 < MIN_USDT_FIAT_NGN;
 
   const usdtPresetsNGN = [1000, 2500, 5000, 10000, 50000];
@@ -351,9 +368,57 @@ export const QuickCashConvertView: React.FC<QuickCashConvertViewProps> = ({
       ? fiatToUsd(safeConvertInput, selectedFiat)
       : safeConvertInput * fromPriceUSD;
   const convertFromAmount = convertUsdValue / fromPriceUSD;
-  const convertToAmount = convertUsdValue / toPriceUSD;
   const convertNgnEquiv = convertUsdValue * USDT_TO_NGN_RATE;
+  const [convertFeeQuote, setConvertFeeQuote] = useState<{ feeNgn: number; feeUsd: number } | null>(
+    null
+  );
+  const [sellFeeQuote, setSellFeeQuote] = useState<{ feeNgn: number; feeUsd: number } | null>(null);
+
+  useEffect(() => {
+    if (!Number.isFinite(convertNgnEquiv) || convertNgnEquiv <= 0) {
+      setConvertFeeQuote(null);
+      return;
+    }
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      void fetchCommissionQuote(convertNgnEquiv).then((q) => {
+        if (!cancelled) {
+          setConvertFeeQuote(q.active && q.feeNgn > 0 ? { feeNgn: q.feeNgn, feeUsd: q.feeUsd } : null);
+        }
+      });
+    }, 200);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [convertNgnEquiv]);
+
+  useEffect(() => {
+    if (!Number.isFinite(computedUsdtNgn) || computedUsdtNgn <= 0) {
+      setSellFeeQuote(null);
+      return;
+    }
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      void fetchCommissionQuote(computedUsdtNgn).then((q) => {
+        if (!cancelled) {
+          setSellFeeQuote(q.active && q.feeNgn > 0 ? { feeNgn: q.feeNgn, feeUsd: q.feeUsd } : null);
+        }
+      });
+    }, 200);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [computedUsdtNgn]);
+
+  const convertFee = calculateCryptoPlatformFeeNgn(convertNgnEquiv, convertFeeQuote);
+  const convertNetUsdValue = Math.max(0, convertUsdValue - convertFee.feeUsd);
+  const convertToAmount = convertNetUsdValue / toPriceUSD;
+  const convertFeeFiat = usdToFiat(convertFee.feeUsd, selectedFiat);
   const convertFiatEquiv = usdToFiat(convertUsdValue, selectedFiat);
+  const sellCryptoFee = calculateCryptoPlatformFeeNgn(computedUsdtNgn, sellFeeQuote);
+  const sellCryptoFeeFiat = usdToFiat(sellCryptoFee.feeUsd, selectedFiat);
   const isConvertBelowMin = safeConvertInput > 0 && convertNgnEquiv + 2 < minConvertNGN;
 
   const fromAvailable = totalBalanceOf(fromAsset);
@@ -441,6 +506,7 @@ export const QuickCashConvertView: React.FC<QuickCashConvertViewProps> = ({
         authorizationUrl?: string;
         subtotalNgn?: number;
         platformFeeNgn?: number;
+        paystackFeeNgn?: number;
         totalNgn?: number;
         creditUsdt?: number;
       };
@@ -457,13 +523,15 @@ export const QuickCashConvertView: React.FC<QuickCashConvertViewProps> = ({
       }
 
       const feeNgn = data.platformFeeNgn ?? serviceFeeNgn;
+      const gatewayFeeNgn = data.paystackFeeNgn ?? paystackGatewayFeeNgn;
       const creditUsdt = data.creditUsdt ?? computedUsdtQty;
       setActivePaystackCheckout({
         reference: data.reference,
         authorizationUrl: data.authorizationUrl,
-        subtotalNgn: data.subtotalNgn ?? Math.round(computedUsdtQty * USDT_TO_NGN_RATE),
+        subtotalNgn: data.subtotalNgn ?? subtotalPaystackNgn,
         platformFeeNgn: feeNgn,
-        totalNgn: data.totalNgn ?? Math.round(computedUsdtQty * USDT_TO_NGN_RATE) + feeNgn,
+        paystackFeeNgn: gatewayFeeNgn,
+        totalNgn: data.totalNgn ?? paystackTotalNgn,
         creditUsdt,
       });
       onRecordPaystackOrder(data.reference, computedUsdtFiat, selectedFiat, feeNgn, creditUsdt);
@@ -521,7 +589,13 @@ export const QuickCashConvertView: React.FC<QuickCashConvertViewProps> = ({
 
   const handleSellSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    const res = onSellUsdt(computedUsdtQty, selectedFiat, selectedSellRail, payoutAccount);
+    const res = onSellUsdt(
+      computedUsdtQty,
+      selectedFiat,
+      selectedSellRail,
+      payoutAccount,
+      sellFeeQuote
+    );
     onNotify(res.message, res.ok ? 'success' : 'error');
     if (res.ok) {
       setPayoutAccount('');
@@ -530,7 +604,13 @@ export const QuickCashConvertView: React.FC<QuickCashConvertViewProps> = ({
 
   const handleConvertSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    const res = onConvertCrypto(fromAsset, toAsset, convertFromAmount, selectedFiat);
+    const res = onConvertCrypto(
+      fromAsset,
+      toAsset,
+      convertFromAmount,
+      selectedFiat,
+      convertFeeQuote
+    );
     onNotify(res.message, res.ok ? 'success' : 'error');
   };
 
@@ -971,7 +1051,7 @@ export const QuickCashConvertView: React.FC<QuickCashConvertViewProps> = ({
                             </div>
                             <div className="flex items-center justify-between">
                               <span className="font-sans text-[var(--text-secondary)]">
-                                Platform Service Fee
+                                Sprint Service Fee
                               </span>
                               <span className="text-[var(--text-primary)]">
                                 ₦{serviceFeeNgn}
@@ -980,17 +1060,25 @@ export const QuickCashConvertView: React.FC<QuickCashConvertViewProps> = ({
                                   : ''}
                               </span>
                             </div>
+                            <div className="flex items-center justify-between">
+                              <span className="font-sans text-[var(--text-secondary)]">
+                                Paystack Processing Fee
+                              </span>
+                              <span className="text-[var(--text-primary)]">
+                                ₦{paystackGatewayFeeNgn.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                                {selectedFiat !== 'NGN'
+                                  ? ` (${formatFiat(paystackGatewayFeeFiat, selectedFiat, 2)})`
+                                  : ''}
+                              </span>
+                            </div>
                             <div className="flex items-center justify-between pt-1.5 border-t border-[var(--border-subtle)] font-bold">
                               <span className="font-sans text-[var(--text-primary)]">
                                 Total Payable via Paystack
                               </span>
                               <span className="text-[var(--accent)]">
-                                ₦
-                                {(
-                                  Math.round(computedUsdtQty * USDT_TO_NGN_RATE) + serviceFeeNgn
-                                ).toLocaleString()}
+                                ₦{paystackTotalNgn.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                                 {selectedFiat !== 'NGN'
-                                  ? ` (≈ ${formatFiat(computedUsdtFiat + serviceFeeFiat, selectedFiat)})`
+                                  ? ` (≈ ${formatFiat(computedUsdtFiat + serviceFeeFiat + paystackGatewayFeeFiat, selectedFiat)})`
                                   : ''}
                               </span>
                             </div>
@@ -1008,7 +1096,7 @@ export const QuickCashConvertView: React.FC<QuickCashConvertViewProps> = ({
                                 </span>
                               </div>
                               <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
-                                Complete your ₦{activePaystackCheckout.totalNgn.toLocaleString()} payment (includes ₦{activePaystackCheckout.platformFeeNgn} service fee) on Paystack, then click Verify below to credit{' '}
+                                Complete your ₦{activePaystackCheckout.totalNgn.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} payment (includes ₦{activePaystackCheckout.platformFeeNgn} Sprint fee + ₦{activePaystackCheckout.paystackFeeNgn.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} Paystack fee) on Paystack, then click Verify below to credit{' '}
                                 <strong className="text-[var(--text-primary)]">
                                   {activePaystackCheckout.creditUsdt.toFixed(2)} USDT
                                 </strong>
@@ -1046,9 +1134,7 @@ export const QuickCashConvertView: React.FC<QuickCashConvertViewProps> = ({
                             >
                               {paystackBusy
                                 ? 'Initializing Paystack...'
-                                : `Pay via Paystack (₦${(
-                                    Math.round(computedUsdtQty * USDT_TO_NGN_RATE) + serviceFeeNgn
-                                  ).toLocaleString()})`}
+                                : `Pay via Paystack (₦${paystackTotalNgn.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })})`}
                             </button>
                           )}
                         </>
@@ -1185,19 +1271,21 @@ export const QuickCashConvertView: React.FC<QuickCashConvertViewProps> = ({
                   </label>
 
                   <div className="bg-[var(--bg-elevated)] border border-[var(--border-subtle)] rounded-md p-3 flex flex-col gap-1 text-xs font-mono tabular-nums">
-                    <div className="flex items-center justify-between">
-                      <span className="font-sans text-[var(--text-secondary)]">Platform Service Fee</span>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-sans text-[var(--text-secondary)]">
+                        Service Fee
+                      </span>
                       <span className="text-[var(--text-primary)]">
-                        ₦{serviceFeeNgn}
+                        ₦{sellCryptoFee.feeNgn.toLocaleString()}
                         {selectedFiat !== 'NGN'
-                          ? ` (${formatFiat(serviceFeeFiat, selectedFiat, 2)})`
+                          ? ` (${formatFiat(sellCryptoFeeFiat, selectedFiat, 2)})`
                           : ''}
                       </span>
                     </div>
                     <div className="flex items-center justify-between font-bold">
                       <span className="font-sans text-[var(--text-primary)]">Net Payout</span>
                       <span className="text-[var(--accent)]">
-                        {formatFiat(Math.max(0, computedUsdtFiat - serviceFeeFiat), selectedFiat)}
+                        {formatFiat(Math.max(0, computedUsdtFiat - sellCryptoFeeFiat), selectedFiat)}
                       </span>
                     </div>
                   </div>
@@ -1207,7 +1295,7 @@ export const QuickCashConvertView: React.FC<QuickCashConvertViewProps> = ({
                     className="w-full py-3 rounded-md text-sm font-bold bg-[var(--sell)] hover:bg-[var(--sell-hover)] text-white transition-colors cursor-pointer"
                   >
                     Sell {computedUsdtQty > 0 ? computedUsdtQty.toFixed(2) : '0.00'} USDT for{' '}
-                    {formatFiat(Math.max(0, computedUsdtFiat - serviceFeeFiat), selectedFiat)}
+                    {formatFiat(Math.max(0, computedUsdtFiat - sellCryptoFeeFiat), selectedFiat)}
                   </button>
                 </>
               )}
@@ -1502,12 +1590,14 @@ export const QuickCashConvertView: React.FC<QuickCashConvertViewProps> = ({
                   {isLocalCurrency ? ` (${formatFiat(minConvertLocal, selectedFiat)})` : ''}
                 </span>
               </div>
-              <div className="flex items-center justify-between">
-                <span className="font-sans text-[var(--text-secondary)]">Platform Service Fee</span>
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-sans text-[var(--text-secondary)]">
+                  Swap Fee
+                </span>
                 <span className="text-[var(--text-primary)] font-semibold">
-                  ₦{serviceFeeNgn}
+                  ₦{convertFee.feeNgn.toLocaleString()}
                   {selectedFiat !== 'NGN'
-                    ? ` (${formatFiat(serviceFeeFiat, selectedFiat, 2)})`
+                    ? ` (${formatFiat(convertFeeFiat, selectedFiat, 2)})`
                     : ''}
                 </span>
               </div>
@@ -1523,6 +1613,16 @@ export const QuickCashConvertView: React.FC<QuickCashConvertViewProps> = ({
           </form>
         </section>
       </div>
+
+      {/* Meme Token & Custom Contract Swap Hub */}
+      <MemeTokenSwapModal
+        web3Wallet={web3Wallet}
+        onOpenWalletModal={onOpenWalletModal}
+        onNotify={onNotify}
+        onSelectTokenForConvert={(sym) => {
+          setToAsset(sym);
+        }}
+      />
 
       {/* Live Quick-Convert Market Strip */}
       <section className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-lg overflow-hidden">

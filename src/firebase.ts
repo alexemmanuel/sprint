@@ -1009,4 +1009,3 @@ export async function createSupportTicketInFirestore(
 
   return mapSupportTicketDoc(ticketId, { ...payload, createdAt: now, updatedAt: now });
 }
-

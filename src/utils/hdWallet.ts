@@ -6,12 +6,15 @@ import {
 import { wordlist as englishWordlist } from '@scure/bip39/wordlists/english.js';
 import { HDKey } from '@scure/bip32';
 import { NETWORK, WIF, p2pkh, p2wpkh } from '@scure/btc-signer';
-import { base58, hex } from '@scure/base';
+import { base58, createBase58check, hex } from '@scure/base';
 import { ed25519 } from '@noble/curves/ed25519.js';
 import { secp256k1 } from '@noble/curves/secp256k1.js';
 import { hmac } from '@noble/hashes/hmac.js';
-import { sha512 } from '@noble/hashes/sha2.js';
-import { Wallet as EthersWallet } from 'ethers';
+import { sha256, sha512 } from '@noble/hashes/sha2.js';
+import { keccak_256 } from '@noble/hashes/sha3.js';
+import { Ed25519Keypair } from '@mysten/sui/keypairs/ed25519';
+import { deriveAddress as deriveXrpAddress } from 'ripple-keypairs';
+import { HDNodeWallet, Wallet as EthersWallet } from 'ethers';
 import { EvmNetworkId, MultiChainAccounts, MultiChainPrivateKeys } from '../types/exchange';
 
 export interface EvmNetworkConfig {
@@ -48,13 +51,23 @@ export const EVM_NETWORKS: EvmNetworkConfig[] = [
   },
   {
     id: 'robinhood',
-    name: 'Robinhood Chain (EVM)',
-    chainIdHex: '0xb626',
-    chainIdDec: 46630,
+    name: 'Robinhood Chain',
+    chainIdHex: '0x1237',
+    chainIdDec: 4663,
     nativeSymbol: 'ETH',
     badge: 'RH',
-    explorerTxUrl: 'https://explorer.testnet.chain.robinhood.com/tx/',
-    explorerAddressUrl: 'https://explorer.testnet.chain.robinhood.com/address/',
+    explorerTxUrl: 'https://robinhoodchain.blockscout.com/tx/',
+    explorerAddressUrl: 'https://robinhoodchain.blockscout.com/address/',
+  },
+  {
+    id: 'avalanche',
+    name: 'Avalanche C-Chain',
+    chainIdHex: '0xa86a',
+    chainIdDec: 43114,
+    nativeSymbol: 'AVAX',
+    badge: 'AVAX',
+    explorerTxUrl: 'https://snowtrace.io/tx/',
+    explorerAddressUrl: 'https://snowtrace.io/address/',
   },
   {
     id: 'bsc',
@@ -203,17 +216,50 @@ export async function deriveWalletFromSeed(seedPhrase: string[]): Promise<{
   const btcLegacyPayment = p2pkh(btcLegacyNode.publicKey, NETWORK);
   const btcLegacy = btcLegacyPayment.address || '';
 
+  // 5. TRON Mainnet (m/44'/195'/0'/0/0) — T... Base58Check
+  const trxNode = master.derive("m/44'/195'/0'/0/0");
+  if (!trxNode.privateKey) {
+    throw new Error('Failed to derive TRON private key.');
+  }
+  const trxPrivateKey = hex.encode(trxNode.privateKey);
+  const trxPubUncompressed = secp256k1.getPublicKey(trxNode.privateKey, false); // 65 bytes (0x04...)
+  const trxHash = keccak_256(trxPubUncompressed.slice(1)); // last 20 bytes
+  const trxAddrBytes = new Uint8Array(21);
+  trxAddrBytes[0] = 0x41;
+  trxAddrBytes.set(trxHash.slice(12), 1);
+  const trxAddress = b58checkBrowser.encode(trxAddrBytes);
+
+  // 6. Sui Mainnet (SLIP-0010 Ed25519 m/44'/784'/0'/0'/0') — 0x... 64-hex
+  const suiDerived = deriveSlip10Ed25519(seed, [44, 784, 0, 0, 0]);
+  const suiKeypair = Ed25519Keypair.fromSecretKey(suiDerived.privateKey);
+  const suiAddress = suiKeypair.getPublicKey().toSuiAddress();
+  const suiSecret = suiKeypair.getSecretKey();
+
+  // 7. XRP Ledger Mainnet (m/44'/144'/0'/0/0) — r... classic address
+  const xrpNode = master.derive("m/44'/144'/0'/0/0");
+  if (!xrpNode.privateKey || !xrpNode.publicKey) {
+    throw new Error('Failed to derive XRP private key.');
+  }
+  const xrpPrivateKey = hex.encode(xrpNode.privateKey).toUpperCase();
+  const xrpAddress = deriveXrpAddress(hex.encode(xrpNode.publicKey).toUpperCase());
+
   return {
     accounts: {
       btcNativeSegwit,
       btcLegacy,
       solAddress,
       evmAddress,
+      trxAddress,
+      suiAddress,
+      xrpAddress,
     },
     privateKeys: {
       btcWif,
       solSecret,
       evmPrivateKey,
+      trxPrivateKey,
+      suiSecret,
+      xrpPrivateKey,
     },
   };
 }
@@ -358,3 +404,122 @@ export async function signEvmPersonalMessage(
 export function getPrimaryAddressFromAccounts(accounts: MultiChainAccounts): string {
   return accounts.evmAddress || accounts.solAddress || accounts.btcNativeSegwit || accounts.btcLegacy || '';
 }
+
+export interface WatchOnlyTreasuryExport {
+  evmXpub: string;
+  btcZpub: string;
+  btcXpub: string;
+  evmAddresses: string[];
+  btcAddresses: string[];
+  solAddresses: string[];
+  trxAddresses: string[];
+  suiAddresses: string[];
+  xrpAddresses: string[];
+}
+
+const b58checkBrowser = createBase58check(sha256);
+
+function convertXpubToZpub(xpub: string): string {
+  const decoded = b58checkBrowser.decode(xpub);
+  if (decoded.length !== 78) return xpub;
+  const out = new Uint8Array(decoded);
+  // BIP-84 mainnet zpub version bytes: 0x04b24746
+  out[0] = 0x04;
+  out[1] = 0xb2;
+  out[2] = 0x47;
+  out[3] = 0x46;
+  return b58checkBrowser.encode(out);
+}
+
+/**
+ * Derive watch-only public extended keys (xpub / zpub) and 20 receiving addresses
+ * strictly locally inside the browser. Never exports any private key or seed phrase.
+ */
+export async function deriveWatchOnlyTreasuryExport(
+  seedPhrase: string[],
+  count = 20
+): Promise<WatchOnlyTreasuryExport> {
+  const mnemonic = seedPhrase
+    .map((w) => w.trim().toLowerCase())
+    .filter(Boolean)
+    .join(' ');
+
+  if (!validateMnemonic(mnemonic, englishWordlist)) {
+    throw new Error('Invalid BIP-39 recovery phrase checksum.');
+  }
+
+  const safeCount = Math.min(20, Math.max(1, Math.floor(count)));
+  const seed = await mnemonicToSeed(mnemonic);
+  const master = HDKey.fromMasterSeed(seed);
+
+  // EVM account xpub (m/44'/60'/0')
+  const evmAccount = master.derive("m/44'/60'/0'");
+  const evmXpub = evmAccount.publicExtendedKey;
+  const evmParent = HDNodeWallet.fromExtendedKey(evmXpub);
+
+  // Bitcoin BIP-84 native SegWit account xpub & zpub (m/84'/0'/0')
+  const btcAccount = master.derive("m/84'/0'/0'");
+  const btcXpub = btcAccount.publicExtendedKey;
+  const btcZpub = convertXpubToZpub(btcXpub);
+  const btcParent = HDKey.fromExtendedKey(btcXpub);
+
+  // TRON & XRP account parents
+  const trxParent = master.derive("m/44'/195'/0'/0");
+  const xrpParent = master.derive("m/44'/144'/0'/0");
+
+  const evmAddresses: string[] = [];
+  const btcAddresses: string[] = [];
+  const solAddresses: string[] = [];
+  const trxAddresses: string[] = [];
+  const suiAddresses: string[] = [];
+  const xrpAddresses: string[] = [];
+
+  for (let i = 0; i < safeCount; i++) {
+    evmAddresses.push(evmParent.deriveChild(0).deriveChild(i).address);
+
+    const btcChild = btcParent.deriveChild(0).deriveChild(i);
+    if (btcChild.publicKey) {
+      const addr = p2wpkh(btcChild.publicKey, NETWORK).address;
+      if (addr) btcAddresses.push(addr);
+    }
+
+    // Solana hardened accounts matching Phantom (m/44'/501'/i'/0')
+    const sol = deriveSlip10Ed25519(seed, [44, 501, i, 0]);
+    solAddresses.push(base58.encode(sol.publicKey));
+
+    // TRON child addresses (m/44'/195'/0'/0/i)
+    const trxChild = trxParent.deriveChild(i);
+    if (trxChild.publicKey) {
+      const pubUncomp = secp256k1.Point.fromHex(hex.encode(trxChild.publicKey)).toBytes(false);
+      const trxHash = keccak_256(pubUncomp.slice(1));
+      const trxBytes = new Uint8Array(21);
+      trxBytes[0] = 0x41;
+      trxBytes.set(trxHash.slice(12), 1);
+      trxAddresses.push(b58checkBrowser.encode(trxBytes));
+    }
+
+    // Sui hardened accounts (m/44'/784'/i'/0'/0')
+    const suiDerived = deriveSlip10Ed25519(seed, [44, 784, i, 0, 0]);
+    const suiKp = Ed25519Keypair.fromSecretKey(suiDerived.privateKey);
+    suiAddresses.push(suiKp.getPublicKey().toSuiAddress());
+
+    // XRP child addresses (m/44'/144'/0'/0/i)
+    const xrpChild = xrpParent.deriveChild(i);
+    if (xrpChild.publicKey) {
+      xrpAddresses.push(deriveXrpAddress(hex.encode(xrpChild.publicKey).toUpperCase()));
+    }
+  }
+
+  return {
+    evmXpub,
+    btcZpub,
+    btcXpub,
+    evmAddresses,
+    btcAddresses,
+    solAddresses,
+    trxAddresses,
+    suiAddresses,
+    xrpAddresses,
+  };
+}
+

@@ -6,6 +6,10 @@ import { fileURLToPath } from 'node:url';
 import express from 'express';
 import type { Request, Response } from 'express';
 import { GoogleGenAI } from '@google/genai';
+import { HDNodeWallet } from 'ethers';
+import { HDKey } from '@scure/bip32';
+import { NETWORK as BTC_NETWORK, p2wpkh } from '@scure/btc-signer';
+import { createBase58check } from '@scure/base';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -130,11 +134,132 @@ const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 const REFERENCE_REGEX = /^[A-Za-z0-9_-]{8,80}$/;
 
 function getPlatformFeeNgn(): number {
-  const parsed = Number(process.env.PLATFORM_FEE_NGN);
-  if (Number.isFinite(parsed) && parsed >= 0 && parsed <= 10000) {
-    return Math.round(parsed);
+  const raw = process.env.PLATFORM_FEE_NGN?.trim();
+  if (raw) {
+    const parsed = Number(raw);
+    if (Number.isFinite(parsed) && parsed >= 0 && parsed <= 100000) {
+      return Math.round(parsed);
+    }
   }
   return 50;
+}
+
+interface CommissionTierBand {
+  maxNgn: number | null;
+  feeNgn?: number;
+  percent?: number;
+}
+
+const DEFAULT_SERVER_TIERS: CommissionTierBand[] = [
+  { maxNgn: 10_000, feeNgn: 100 },
+  { maxNgn: 15_000, feeNgn: 150 },
+  { maxNgn: 20_000, feeNgn: 170 },
+  { maxNgn: 30_000, feeNgn: 190 },
+  { maxNgn: 40_000, feeNgn: 220 },
+  { maxNgn: 50_000, feeNgn: 300 },
+  { maxNgn: 60_000, feeNgn: 400 },
+  { maxNgn: 70_000, feeNgn: 500 },
+  { maxNgn: 80_000, feeNgn: 620 },
+  { maxNgn: 90_000, feeNgn: 740 },
+  { maxNgn: 100_000, feeNgn: 870 },
+  { maxNgn: null, percent: 1, feeNgn: 1000 },
+];
+
+function parseServerCommissionTiers(): CommissionTierBand[] | null {
+  const raw = process.env.TREASURY_FEE_TIERS_JSON?.trim();
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed) || parsed.length === 0) return null;
+    const cleaned: CommissionTierBand[] = [];
+    for (const item of parsed) {
+      if (!item || typeof item !== 'object') continue;
+      const maxVal = (item as Record<string, unknown>).maxNgn;
+      const maxNgn =
+        maxVal === null || maxVal === undefined
+          ? null
+          : typeof maxVal === 'number' && Number.isFinite(maxVal) && maxVal > 0
+          ? maxVal
+          : null;
+      const feeVal = (item as Record<string, unknown>).feeNgn;
+      const pctVal = (item as Record<string, unknown>).percent;
+      const feeNgn =
+        typeof feeVal === 'number' && Number.isFinite(feeVal) && feeVal >= 0 && feeVal <= 1_000_000
+          ? feeVal
+          : undefined;
+      const percent =
+        typeof pctVal === 'number' && Number.isFinite(pctVal) && pctVal >= 0 && pctVal <= 25
+          ? pctVal
+          : undefined;
+      if (feeNgn !== undefined || percent !== undefined) {
+        cleaned.push({ maxNgn, feeNgn, percent });
+      }
+    }
+    if (cleaned.length === 0) return null;
+    cleaned.sort((a, b) => {
+      if (a.maxNgn === null && b.maxNgn === null) return 0;
+      if (a.maxNgn === null) return 1;
+      if (b.maxNgn === null) return -1;
+      return a.maxNgn - b.maxNgn;
+    });
+    return cleaned;
+  } catch {
+    return null;
+  }
+}
+
+function computeServerCommission(amountNgn: number): {
+  active: boolean;
+  feeNgn: number;
+  feeUsd: number;
+} {
+  const minRawStr = (process.env.TREASURY_FEE_MIN_NGN ?? process.env.ONCHAIN_FEE_NGN ?? '').trim();
+  const minParsed = minRawStr ? Number(minRawStr) : NaN;
+  const minFeeNgn =
+    Number.isFinite(minParsed) && minParsed >= 0 && minParsed <= 1_000_000
+      ? Math.round(minParsed)
+      : 100;
+
+  const pctRawStr = (process.env.TREASURY_FEE_PERCENT ?? '').trim();
+  const pctParsed = pctRawStr ? Number(pctRawStr) : NaN;
+  const hasExplicitPct = Number.isFinite(pctParsed) && pctParsed >= 0 && pctParsed <= 25;
+
+  const envTiers = parseServerCommissionTiers();
+  const useCustomTiers = Boolean(envTiers && envTiers.length > 0);
+  const active = useCustomTiers || (hasExplicitPct ? pctParsed > 0 || minFeeNgn > 0 : true);
+
+  if (!active || !Number.isFinite(amountNgn) || amountNgn <= 0) {
+    return { active, feeNgn: 0, feeUsd: 0 };
+  }
+
+  let rawFee = 0;
+  if (useCustomTiers) {
+    const matched = envTiers!.find((band) => band.maxNgn === null || amountNgn < band.maxNgn);
+    if (matched) {
+      if (typeof matched.percent === 'number') {
+        rawFee = Math.max(matched.feeNgn ?? 0, amountNgn * (matched.percent / 100));
+      } else if (typeof matched.feeNgn === 'number') {
+        rawFee = matched.feeNgn;
+      }
+    }
+  } else if (hasExplicitPct) {
+    rawFee = amountNgn * (pctParsed / 100);
+  } else {
+    const matched = DEFAULT_SERVER_TIERS.find(
+      (band) => band.maxNgn === null || amountNgn < band.maxNgn
+    );
+    if (matched) {
+      if (typeof matched.percent === 'number') {
+        rawFee = Math.max(matched.feeNgn ?? 0, amountNgn * (matched.percent / 100));
+      } else if (typeof matched.feeNgn === 'number') {
+        rawFee = matched.feeNgn;
+      }
+    }
+  }
+
+  const feeNgn = Math.max(minFeeNgn, Math.round(rawFee));
+  const feeUsd = Number((feeNgn / RATES_PER_USD.NGN).toFixed(6));
+  return { active, feeNgn, feeUsd };
 }
 
 function isAllowedPaystackCheckoutUrl(rawUrl: string): boolean {
@@ -148,6 +273,24 @@ function isAllowedPaystackCheckoutUrl(rawUrl: string): boolean {
   }
 }
 
+function computePaystackPassThroughKobo(targetKobo: number): {
+  grossKobo: number;
+  paystackFeeKobo: number;
+} {
+  // Paystack NGN local pricing: 1.5% + ₦100 flat (₦100 waived if gross < ₦2,500), capped at ₦2,000
+  let grossKobo = Math.ceil(targetKobo / 0.985);
+  if (grossKobo >= 250_000) {
+    grossKobo = Math.ceil((targetKobo + 10_000) / 0.985);
+    if (grossKobo - targetKobo > 200_000) {
+      grossKobo = targetKobo + 200_000;
+    }
+  }
+  return {
+    grossKobo,
+    paystackFeeKobo: Math.max(0, grossKobo - targetKobo),
+  };
+}
+
 interface PendingPaystackOrder {
   reference: string;
   uid: string;
@@ -157,6 +300,7 @@ interface PendingPaystackOrder {
   amountFiat: number;
   subtotalNgn: number;
   platformFeeNgn: number;
+  paystackFeeNgn: number;
   totalKobo: number;
   creditUsdt: number;
   createdAt: number;
@@ -285,6 +429,205 @@ async function startServer() {
     });
   });
 
+  // Watch-only HD derivation (xpub/zpub) & multi-address round-robin rotation helpers.
+  // Strictly public keys/addresses ONLY — private extended keys (xprv/zprv/tprv) are rejected.
+  const b58check = createBase58check((bytes: Uint8Array) =>
+    new Uint8Array(crypto.createHash('sha256').update(bytes).digest())
+  );
+  const TREASURY_EVM_RE = /^0x[0-9a-fA-F]{40}$/;
+  const TREASURY_SOL_RE = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
+  const TREASURY_BTC_RE = /^(bc1q[0-9a-z]{38,58}|[13][1-9A-HJ-NP-Za-km-z]{25,34})$/;
+  const TREASURY_TRX_RE = /^T[1-9A-HJ-NP-Za-km-z]{33}$/;
+  const TREASURY_SUI_RE = /^0x[0-9a-fA-F]{64}$/;
+  const TREASURY_XRP_RE = /^r[1-9A-HJ-NP-Za-km-z]{24,34}$/;
+
+  const rotationCounters = { evm: 0, solana: 0, bitcoin: 0, tron: 0, sui: 0, xrp: 0 };
+
+  const parseAddressPool = (rawList: string, singleFallback: string, re: RegExp): string[] => {
+    const combined = [rawList, singleFallback].filter(Boolean).join(',');
+    const unique = new Set<string>();
+    for (const part of combined.split(/[\s,;]+/)) {
+      const addr = part.trim();
+      if (addr && re.test(addr)) unique.add(addr);
+    }
+    return Array.from(unique);
+  };
+
+  const normalizeBtcXpub = (raw: string): string | null => {
+    const trimmed = raw.trim();
+    if (!trimmed) return null;
+    if (/^(xprv|yprv|zprv|tprv)/i.test(trimmed)) return null;
+    if (trimmed.startsWith('xpub')) return trimmed;
+    if (trimmed.startsWith('zpub') || trimmed.startsWith('ypub')) {
+      try {
+        const decoded = b58check.decode(trimmed);
+        if (decoded.length !== 78) return null;
+        const converted = new Uint8Array(decoded);
+        // Standard mainnet xpub version bytes: 0x0488b21e
+        converted[0] = 0x04;
+        converted[1] = 0x88;
+        converted[2] = 0xb2;
+        converted[3] = 0x1e;
+        return b58check.encode(converted);
+      } catch {
+        return null;
+      }
+    }
+    return null;
+  };
+
+  const deriveEvmFromXpub = (xpubRaw: string, index: number): string => {
+    const trimmed = xpubRaw.trim();
+    if (!trimmed || !trimmed.startsWith('xpub') || /xprv/i.test(trimmed)) return '';
+    try {
+      const parent = HDNodeWallet.fromExtendedKey(trimmed);
+      const child = parent.deriveChild(0).deriveChild(index);
+      return TREASURY_EVM_RE.test(child.address) ? child.address : '';
+    } catch {
+      return '';
+    }
+  };
+
+  const deriveBtcFromXpub = (xpubOrZpub: string, index: number): string => {
+    const normalized = normalizeBtcXpub(xpubOrZpub);
+    if (!normalized) return '';
+    try {
+      const parent = HDKey.fromExtendedKey(normalized);
+      const child = parent.deriveChild(0).deriveChild(index);
+      if (!child.publicKey) return '';
+      const addr = p2wpkh(child.publicKey, BTC_NETWORK).address || '';
+      return TREASURY_BTC_RE.test(addr) ? addr : '';
+    } catch {
+      return '';
+    }
+  };
+
+  const resolveTreasurySnapshot = (shouldRotate: boolean) => {
+    const rawMax = Number(process.env.TREASURY_MAX_INDEX ?? 20);
+    const maxIndex = Number.isFinite(rawMax) && rawMax >= 1 && rawMax <= 500 ? Math.floor(rawMax) : 20;
+
+    const evmXpubRaw = process.env.TREASURY_EVM_XPUB?.trim() || '';
+    const btcXpubRaw = process.env.TREASURY_BTC_XPUB?.trim() || '';
+
+    const evmPool = parseAddressPool(
+      process.env.TREASURY_EVM_ADDRESSES || '',
+      process.env.TREASURY_EVM_ADDRESS || '',
+      TREASURY_EVM_RE
+    );
+    const solPool = parseAddressPool(
+      process.env.TREASURY_SOL_ADDRESSES || '',
+      process.env.TREASURY_SOL_ADDRESS || '',
+      TREASURY_SOL_RE
+    );
+    const btcPool = parseAddressPool(
+      process.env.TREASURY_BTC_ADDRESSES || '',
+      process.env.TREASURY_BTC_ADDRESS || '',
+      TREASURY_BTC_RE
+    );
+    const trxPool = parseAddressPool(
+      process.env.TREASURY_TRX_ADDRESSES || '',
+      process.env.TREASURY_TRX_ADDRESS || '',
+      TREASURY_TRX_RE
+    );
+    const suiPool = parseAddressPool(
+      process.env.TREASURY_SUI_ADDRESSES || '',
+      process.env.TREASURY_SUI_ADDRESS || '',
+      TREASURY_SUI_RE
+    );
+    const xrpPool = parseAddressPool(
+      process.env.TREASURY_XRP_ADDRESSES || '',
+      process.env.TREASURY_XRP_ADDRESS || '',
+      TREASURY_XRP_RE
+    );
+
+    const hasEvmXpub = Boolean(deriveEvmFromXpub(evmXpubRaw, 0));
+    const hasBtcXpub = Boolean(deriveBtcFromXpub(btcXpubRaw, 0));
+
+    const evmIdx = shouldRotate ? rotationCounters.evm++ : rotationCounters.evm;
+    const solIdx = shouldRotate ? rotationCounters.solana++ : rotationCounters.solana;
+    const btcIdx = shouldRotate ? rotationCounters.bitcoin++ : rotationCounters.bitcoin;
+    const trxIdx = shouldRotate ? rotationCounters.tron++ : rotationCounters.tron;
+    const suiIdx = shouldRotate ? rotationCounters.sui++ : rotationCounters.sui;
+    const xrpIdx = shouldRotate ? rotationCounters.xrp++ : rotationCounters.xrp;
+
+    const evm = hasEvmXpub
+      ? deriveEvmFromXpub(evmXpubRaw, evmIdx % maxIndex)
+      : evmPool.length > 0
+      ? evmPool[evmIdx % evmPool.length]
+      : '';
+    const solana = solPool.length > 0 ? solPool[solIdx % solPool.length] : '';
+    const bitcoin = hasBtcXpub
+      ? deriveBtcFromXpub(btcXpubRaw, btcIdx % maxIndex)
+      : btcPool.length > 0
+      ? btcPool[btcIdx % btcPool.length]
+      : '';
+    const tron = trxPool.length > 0 ? trxPool[trxIdx % trxPool.length] : '';
+    const sui = suiPool.length > 0 ? suiPool[suiIdx % suiPool.length] : '';
+    const xrp = xrpPool.length > 0 ? xrpPool[xrpIdx % xrpPool.length] : '';
+
+    const poolMode = (len: number) =>
+      len > 1 ? 'pool_rotation' : len === 1 ? 'static' : 'unconfigured';
+
+    return {
+      configured: Boolean(evm || solana || bitcoin || tron || sui || xrp),
+      modes: {
+        evm: hasEvmXpub ? 'xpub_rotation' : poolMode(evmPool.length),
+        solana: poolMode(solPool.length),
+        bitcoin: hasBtcXpub ? 'xpub_rotation' : poolMode(btcPool.length),
+        tron: poolMode(trxPool.length),
+        sui: poolMode(suiPool.length),
+        xrp: poolMode(xrpPool.length),
+      },
+      rotationWindow: maxIndex,
+      addresses: { evm, solana, bitcoin, tron, sui, xrp },
+    };
+  };
+
+  // Transaction-specific commission quote (keeps raw percentage/tiers strictly on the server)
+  app.get('/api/payments/treasury/quote', (req: Request, res: Response) => {
+    const rawAmount = Number(req.query.amountNgn ?? 0);
+    const amountNgn = Number.isFinite(rawAmount) && rawAmount > 0 ? rawAmount : 0;
+    const quote = computeServerCommission(amountNgn);
+    res.json({
+      active: quote.active,
+      feeNgn: quote.feeNgn,
+      feeUsd: quote.feeUsd,
+      ratePerUsd: RATES_PER_USD.NGN,
+    });
+  });
+
+  // Permanent treasury receiving addresses (returned only to verified signed-in callers;
+  // raw commission formulas/tiers stay hidden in server environment variables)
+  app.get('/api/payments/treasury/config', async (req: Request, res: Response) => {
+    const rawAmount = Number(req.query.amountNgn ?? 0);
+    const amountNgn = Number.isFinite(rawAmount) && rawAmount > 0 ? rawAmount : 0;
+    const quote = computeServerCommission(amountNgn);
+
+    const caller = await verifyFirebaseIdToken(req.headers.authorization);
+    const shouldRotate = Boolean(caller && req.query.rotate === '1');
+    const snapshot = resolveTreasurySnapshot(shouldRotate);
+
+    res.json({
+      configured: snapshot.configured,
+      modes: snapshot.modes,
+      rotationWindow: snapshot.rotationWindow,
+      feeActive: quote.active,
+      feeNgn: quote.feeNgn,
+      feeUsd: quote.feeUsd,
+      ratePerUsd: RATES_PER_USD.NGN,
+      addresses: caller
+        ? snapshot.addresses
+        : {
+            evm: '',
+            solana: '',
+            bitcoin: '',
+            tron: '',
+            sui: '',
+            xrp: '',
+          },
+    });
+  });
+
   // Initialize a real Paystack checkout session with transparent server-enforced service fee
   app.post('/api/payments/paystack/initialize', async (req: Request, res: Response) => {
     const caller = await verifyFirebaseIdToken(req.headers.authorization);
@@ -343,8 +686,13 @@ async function startServer() {
     }
 
     const platformFeeNgn = getPlatformFeeNgn();
-    const totalNgn = subtotalNgn + platformFeeNgn;
-    const totalKobo = Math.round(totalNgn * 100);
+    const subtotalKobo = Math.round(subtotalNgn * 100);
+    const platformFeeKobo = Math.round(platformFeeNgn * 100);
+    const targetNetKobo = subtotalKobo + platformFeeKobo;
+    const { grossKobo, paystackFeeKobo } = computePaystackPassThroughKobo(targetNetKobo);
+    const totalKobo = grossKobo;
+    const paystackFeeNgn = Number((paystackFeeKobo / 100).toFixed(2));
+    const totalNgn = Number((totalKobo / 100).toFixed(2));
     const reference = `SPR_PS_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
 
     const paystackPayload: Record<string, unknown> = {
@@ -359,14 +707,15 @@ async function startServer() {
         amountFiat,
         creditUsdt: Number(usdtCredit.toFixed(6)),
         platformFeeNgn,
+        paystackFeeNgn,
       },
     };
 
-    // Optional Paystack Subaccount routing configured once via server Secrets
+    // Subaccount receives exact subtotalNgn; main account keeps full platformFeeNgn after Paystack fee
     const subaccountCode = process.env.PAYSTACK_SUBACCOUNT_CODE?.trim();
     if (subaccountCode) {
       paystackPayload.subaccount = subaccountCode;
-      paystackPayload.transaction_charge = Math.round(platformFeeNgn * 100);
+      paystackPayload.transaction_charge = platformFeeKobo + paystackFeeKobo;
       paystackPayload.bearer = 'account';
     }
 
@@ -419,6 +768,7 @@ async function startServer() {
         amountFiat,
         subtotalNgn,
         platformFeeNgn,
+        paystackFeeNgn,
         totalKobo,
         creditUsdt: Number(usdtCredit.toFixed(6)),
         createdAt: Date.now(),
@@ -430,6 +780,7 @@ async function startServer() {
         authorizationUrl: json.data.authorization_url,
         subtotalNgn,
         platformFeeNgn,
+        paystackFeeNgn,
         totalNgn,
         creditUsdt: Number(usdtCredit.toFixed(6)),
       });
@@ -610,6 +961,27 @@ async function startServer() {
       explorerTxUrl: 'https://basescan.org/tx/',
       usdc: { address: '0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913', decimals: 6 },
     },
+    robinhood: {
+      name: 'Robinhood Chain',
+      chainId: 4663,
+      nativeSymbol: 'ETH',
+      rpcUrls: buildRpcList('ROBINHOOD_RPC_URL', [
+        'https://rpc.mainnet.chain.robinhood.com',
+      ]),
+      explorerTxUrl: 'https://robinhoodchain.blockscout.com/tx/',
+    },
+    avalanche: {
+      name: 'Avalanche C-Chain',
+      chainId: 43114,
+      nativeSymbol: 'AVAX',
+      rpcUrls: buildRpcList('AVALANCHE_RPC_URL', [
+        'https://api.avax.network/ext/bc/C/rpc',
+        'https://avalanche-c-chain-rpc.publicnode.com',
+      ]),
+      explorerTxUrl: 'https://snowtrace.io/tx/',
+      usdt: { address: '0x9702230A8Ea53601f5cD2dc00fDBc13d4dF4A8c7', decimals: 6 },
+      usdc: { address: '0xB97EF9Ef8734C71904D8002F8b6Bc66Dd9c48a6E', decimals: 6 },
+    },
     bsc: {
       name: 'BNB Smart Chain',
       chainId: 56,
@@ -669,6 +1041,14 @@ async function startServer() {
     'https://solana-rpc.publicnode.com',
   ]);
   const MEMPOOL_API_BASE = 'https://mempool.space/api';
+  const TRON_API_BASE = process.env.TRON_API_URL?.trim() || 'https://api.trongrid.io';
+  const TRON_USDT_CONTRACT = 'TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t';
+  const SUI_GRAPHQL_URL =
+    process.env.SUI_GRAPHQL_URL?.trim() || 'https://graphql.mainnet.sui.io/graphql';
+  const XRP_RPC_URLS = buildRpcList('XRP_RPC_URL', [
+    'https://xrplcluster.com',
+    'https://s1.ripple.com:51234',
+  ]);
 
   interface CachedBalancePayload {
     expiresAt: number;
@@ -754,13 +1134,16 @@ async function startServer() {
     throw lastErr;
   }
 
-  // GET live on-chain balances across EVM chains (native + USDT + USDC), Solana, and Bitcoin
+  // GET live on-chain balances across EVM chains (native + USDT + USDC), Solana, Bitcoin, TRON, Sui, and XRP
   app.get('/api/chain/balances', async (req: Request, res: Response) => {
     const evmAddr = typeof req.query.evm === 'string' ? req.query.evm.trim() : '';
     const solAddr = typeof req.query.sol === 'string' ? req.query.sol.trim() : '';
     const btcAddr = typeof req.query.btc === 'string' ? req.query.btc.trim() : '';
+    const trxAddr = typeof req.query.trx === 'string' ? req.query.trx.trim() : '';
+    const suiAddr = typeof req.query.sui === 'string' ? req.query.sui.trim() : '';
+    const xrpAddr = typeof req.query.xrp === 'string' ? req.query.xrp.trim() : '';
     const skipCache = req.query.fresh === '1';
-    const cacheKey = `${evmAddr.toLowerCase()}|${solAddr}|${btcAddr}`;
+    const cacheKey = `${evmAddr.toLowerCase()}|${solAddr}|${btcAddr}|${trxAddr}|${suiAddr.toLowerCase()}|${xrpAddr}`;
     const cached = !skipCache ? balanceCache.get(cacheKey) : undefined;
     if (cached && cached.expiresAt > Date.now()) {
       res.json(cached.payload);
@@ -910,6 +1293,132 @@ async function startServer() {
       );
     }
 
+    let tronResult: { balance: string; usdtBalance: string; error?: string } | null = null;
+    if (trxAddr && TREASURY_TRX_RE.test(trxAddr)) {
+      tasks.push(
+        (async () => {
+          try {
+            const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+            if (process.env.TRONGRID_API_KEY?.trim()) {
+              headers['TRON-PRO-API-KEY'] = process.env.TRONGRID_API_KEY.trim();
+            }
+            const r = await fetch(`${TRON_API_BASE}/v1/accounts/${encodeURIComponent(trxAddr)}`, {
+              headers,
+              signal: AbortSignal.timeout(8000),
+            });
+            const j = (await r.json()) as {
+              data?: Array<{
+                balance?: number;
+                trc20?: Array<Record<string, string>>;
+              }>;
+            };
+            const acct = j?.data?.[0];
+            const trxSun = BigInt(acct?.balance ?? 0);
+            let usdtRaw = 0n;
+            if (Array.isArray(acct?.trc20)) {
+              for (const entry of acct.trc20) {
+                if (entry && typeof entry[TRON_USDT_CONTRACT] === 'string') {
+                  usdtRaw = BigInt(entry[TRON_USDT_CONTRACT]);
+                  break;
+                }
+              }
+            }
+            tronResult = {
+              balance: formatUnitsBigInt(trxSun, 6, 4),
+              usdtBalance: formatUnitsBigInt(usdtRaw, 6, 2),
+            };
+          } catch (err) {
+            hasBalanceError = true;
+            tronResult = {
+              balance: '0',
+              usdtBalance: '0',
+              error: err instanceof Error ? err.message : 'TRON API unavailable',
+            };
+          }
+        })()
+      );
+    }
+
+    let suiResult: { balance: string; error?: string } | null = null;
+    if (suiAddr && TREASURY_SUI_RE.test(suiAddr)) {
+      tasks.push(
+        (async () => {
+          try {
+            const r = await fetch(SUI_GRAPHQL_URL, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                query:
+                  'query($addr:SuiAddress!){address(address:$addr){balance(coinType:"0x2::sui::SUI"){totalBalance}}}',
+                variables: { addr: suiAddr },
+              }),
+              signal: AbortSignal.timeout(8000),
+            });
+            const j = (await r.json()) as {
+              data?: { address?: { balance?: { totalBalance?: string } } };
+            };
+            const mist = BigInt(j?.data?.address?.balance?.totalBalance ?? '0');
+            suiResult = { balance: formatUnitsBigInt(mist, 9, 6) };
+          } catch (err) {
+            hasBalanceError = true;
+            suiResult = {
+              balance: '0',
+              error: err instanceof Error ? err.message : 'Sui GraphQL unavailable',
+            };
+          }
+        })()
+      );
+    }
+
+    let xrpResult: { balance: string; error?: string } | null = null;
+    if (xrpAddr && TREASURY_XRP_RE.test(xrpAddr)) {
+      tasks.push(
+        (async () => {
+          try {
+            let lastErr: unknown = new Error('XRPL RPC unavailable');
+            let loaded = false;
+            for (const url of XRP_RPC_URLS) {
+              try {
+                const r = await fetch(url, {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({
+                    method: 'account_info',
+                    params: [{ account: xrpAddr, ledger_index: 'validated' }],
+                  }),
+                  signal: AbortSignal.timeout(8000),
+                });
+                const j = (await r.json()) as {
+                  result?: { error?: string; account_data?: { Balance?: string } };
+                };
+                if (j?.result?.error === 'actNotFound') {
+                  xrpResult = { balance: '0' };
+                  loaded = true;
+                  break;
+                }
+                if (j?.result?.account_data?.Balance) {
+                  const drops = BigInt(j.result.account_data.Balance);
+                  xrpResult = { balance: formatUnitsBigInt(drops, 6, 6) };
+                  loaded = true;
+                  break;
+                }
+                lastErr = new Error(j?.result?.error || 'XRPL account lookup failed');
+              } catch (e) {
+                lastErr = e;
+              }
+            }
+            if (!loaded) throw lastErr;
+          } catch (err) {
+            hasBalanceError = true;
+            xrpResult = {
+              balance: '0',
+              error: err instanceof Error ? err.message : 'XRPL RPC unavailable',
+            };
+          }
+        })()
+      );
+    }
+
     await Promise.all(tasks);
     const payload = {
       ok: true as const,
@@ -917,10 +1426,13 @@ async function startServer() {
       evm: evmResults,
       solana: solResult,
       bitcoin: btcResult,
+      tron: tronResult,
+      sui: suiResult,
+      xrp: xrpResult,
     };
     const hasErrors =
       hasBalanceError || Object.values(evmResults).some((r) => Boolean(r.error));
-    if (!hasErrors && (evmAddr || solAddr || btcAddr)) {
+    if (!hasErrors && (evmAddr || solAddr || btcAddr || trxAddr || suiAddr || xrpAddr)) {
       if (balanceCache.size >= MAX_BALANCE_CACHE) {
         const oldestKey = balanceCache.keys().next().value;
         if (oldestKey) balanceCache.delete(oldestKey);
@@ -1141,6 +1653,323 @@ async function startServer() {
       res.status(502).json({
         ok: false,
         message: err instanceof Error ? err.message : 'Unable to broadcast Bitcoin transaction.',
+      });
+    }
+  });
+
+  // POST prepare TRON unsigned transaction (native TRX or TRC-20 USDT) for local secp256k1 signing
+  app.post('/api/chain/tron/prepare', async (req: Request, res: Response) => {
+    const caller = await verifyFirebaseIdToken(req.headers.authorization);
+    if (!caller) {
+      res.status(401).json({ ok: false, message: 'Sign in with Google to prepare TRON transfers.' });
+      return;
+    }
+    const body = req.body as Record<string, unknown>;
+    const from = typeof body.from === 'string' ? body.from.trim() : '';
+    const to = typeof body.to === 'string' ? body.to.trim() : '';
+    const asset = body.asset === 'USDT' ? 'USDT' : 'NATIVE';
+    const amountRaw = typeof body.amountRaw === 'string' ? body.amountRaw.trim() : '';
+
+    if (!TREASURY_TRX_RE.test(from) || !TREASURY_TRX_RE.test(to) || !/^\d+$/.test(amountRaw)) {
+      res.status(400).json({ ok: false, message: 'Invalid TRON sender, recipient, or amount.' });
+      return;
+    }
+
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    if (process.env.TRONGRID_API_KEY?.trim()) {
+      headers['TRON-PRO-API-KEY'] = process.env.TRONGRID_API_KEY.trim();
+    }
+
+    try {
+      if (asset === 'USDT') {
+        const toHex = Buffer.from(b58check.decode(to)).toString('hex').slice(2); // 40-char hex (strip 0x41)
+        const amtHex = BigInt(amountRaw).toString(16).padStart(64, '0');
+        const parameter = `${toHex.padStart(64, '0')}${amtHex}`;
+        const upstream = await fetch(`${TRON_API_BASE}/wallet/triggersmartcontract`, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({
+            owner_address: from,
+            contract_address: TRON_USDT_CONTRACT,
+            function_selector: 'transfer(address,uint256)',
+            parameter,
+            fee_limit: 50_000_000,
+            visible: true,
+          }),
+          signal: AbortSignal.timeout(10000),
+        });
+        const data = (await upstream.json()) as {
+          result?: { result?: boolean; message?: string };
+          transaction?: { txID?: string; raw_data?: unknown; raw_data_hex?: string; visible?: boolean };
+        };
+        if (!upstream.ok || !data?.result?.result || !data?.transaction?.txID) {
+          res.status(400).json({
+            ok: false,
+            message: data?.result?.message || 'Unable to build TRC-20 USDT transaction.',
+          });
+          return;
+        }
+        res.json({ ok: true, transaction: data.transaction });
+        return;
+      }
+
+      const upstream = await fetch(`${TRON_API_BASE}/wallet/createtransaction`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          owner_address: from,
+          to_address: to,
+          amount: Number(BigInt(amountRaw)),
+          visible: true,
+        }),
+        signal: AbortSignal.timeout(10000),
+      });
+      const tx = (await upstream.json()) as { txID?: string; Error?: string };
+      if (!upstream.ok || !tx?.txID) {
+        res.status(400).json({ ok: false, message: tx?.Error || 'Unable to build TRX transaction.' });
+        return;
+      }
+      res.json({ ok: true, transaction: tx });
+    } catch (err) {
+      res.status(502).json({
+        ok: false,
+        message: err instanceof Error ? err.message : 'Unable to reach TronGrid.',
+      });
+    }
+  });
+
+  // POST broadcast already client-signed TRON transaction JSON
+  app.post('/api/chain/tron/broadcast', async (req: Request, res: Response) => {
+    const caller = await verifyFirebaseIdToken(req.headers.authorization);
+    if (!caller) {
+      res.status(401).json({ ok: false, message: 'Sign in with Google to broadcast TRON transfers.' });
+      return;
+    }
+    const body = req.body as Record<string, unknown>;
+    const signedTx = body.signedTx as Record<string, unknown> | undefined;
+    if (!signedTx || typeof signedTx.txID !== 'string' || !Array.isArray(signedTx.signature)) {
+      res.status(400).json({ ok: false, message: 'Invalid signed TRON transaction payload.' });
+      return;
+    }
+
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    if (process.env.TRONGRID_API_KEY?.trim()) {
+      headers['TRON-PRO-API-KEY'] = process.env.TRONGRID_API_KEY.trim();
+    }
+
+    try {
+      const upstream = await fetch(`${TRON_API_BASE}/wallet/broadcasttransaction`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(signedTx),
+        signal: AbortSignal.timeout(10000),
+      });
+      const data = (await upstream.json()) as {
+        result?: boolean;
+        txid?: string;
+        code?: string;
+        message?: string;
+      };
+      if (!upstream.ok || !data?.result) {
+        const msgHex = typeof data?.message === 'string' ? data.message : '';
+        const decodedMsg = /^[0-9a-fA-F]+$/.test(msgHex)
+          ? Buffer.from(msgHex, 'hex').toString('utf8')
+          : msgHex;
+        res.status(400).json({
+          ok: false,
+          message: decodedMsg || data?.code || 'TRON broadcast rejected.',
+        });
+        return;
+      }
+      balanceCache.clear();
+      const txid = data.txid || signedTx.txID;
+      res.json({
+        ok: true,
+        txHash: txid,
+        explorerUrl: `https://tronscan.org/#/transaction/${txid}`,
+      });
+    } catch (err) {
+      res.status(502).json({
+        ok: false,
+        message: err instanceof Error ? err.message : 'Unable to broadcast TRON transaction.',
+      });
+    }
+  });
+
+  // POST authenticated Sui GraphQL proxy (supports @mysten/sui SuiGraphQLClient without CORS issues)
+  app.post('/api/chain/sui/graphql', async (req: Request, res: Response) => {
+    const caller = await verifyFirebaseIdToken(req.headers.authorization);
+    if (!caller) {
+      res.status(401).json({ ok: false, message: 'Sign in with Google to use Sui mainnet.' });
+      return;
+    }
+    const body = req.body as Record<string, unknown>;
+    const queryStr = typeof body.query === 'string' ? body.query : '';
+    if (!queryStr || queryStr.length > 16000) {
+      res.status(400).json({ ok: false, message: 'Invalid Sui GraphQL request.' });
+      return;
+    }
+    try {
+      const upstream = await fetch(SUI_GRAPHQL_URL, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          query: queryStr,
+          ...(body.variables ? { variables: body.variables } : {}),
+          ...(typeof body.operationName === 'string' ? { operationName: body.operationName } : {}),
+        }),
+        signal: AbortSignal.timeout(12000),
+      });
+      const data = await upstream.json();
+      if (queryStr.includes('executeTransaction')) {
+        balanceCache.clear();
+      }
+      res.status(upstream.status).json(data);
+    } catch (err) {
+      res.status(502).json({
+        errors: [{ message: err instanceof Error ? err.message : 'Unable to reach Sui GraphQL.' }],
+      });
+    }
+  });
+
+  // POST prepare XRP Ledger parameters (sequence, validated ledger, fee drops)
+  app.post('/api/chain/xrp/prepare', async (req: Request, res: Response) => {
+    const caller = await verifyFirebaseIdToken(req.headers.authorization);
+    if (!caller) {
+      res.status(401).json({ ok: false, message: 'Sign in with Google to prepare XRP transfers.' });
+      return;
+    }
+    const body = req.body as Record<string, unknown>;
+    const from = typeof body.from === 'string' ? body.from.trim() : '';
+    if (!TREASURY_XRP_RE.test(from)) {
+      res.status(400).json({ ok: false, message: 'Invalid XRP sender address.' });
+      return;
+    }
+    try {
+      const callXrpl = async <T>(payload: Record<string, unknown>): Promise<T> => {
+        let lastErr: unknown = new Error('XRPL unavailable');
+        for (const url of XRP_RPC_URLS) {
+          try {
+            const r = await fetch(url, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(payload),
+              signal: AbortSignal.timeout(8000),
+            });
+            const j = (await r.json()) as { result?: T & { error?: string } };
+            if (j?.result) return j.result;
+          } catch (e) {
+            lastErr = e;
+          }
+        }
+        throw lastErr;
+      };
+
+      const [acctInfo, serverInfo] = await Promise.all([
+        callXrpl<{ error?: string; account_data?: { Sequence?: number }; ledger_current_index?: number }>({
+          method: 'account_info',
+          params: [{ account: from, ledger_index: 'current' }],
+        }),
+        callXrpl<{
+          info?: {
+            validated_ledger?: { seq?: number; base_fee_xrp?: number };
+            load_factor?: number;
+          };
+        }>({
+          method: 'server_info',
+          params: [{}],
+        }),
+      ]);
+
+      if (acctInfo.error === 'actNotFound' || typeof acctInfo.account_data?.Sequence !== 'number') {
+        res.status(400).json({
+          ok: false,
+          message: 'XRP account is not activated yet (requires at least 1 XRP reserve on XRPL mainnet).',
+        });
+        return;
+      }
+
+      const baseFeeXrp = serverInfo.info?.validated_ledger?.base_fee_xrp ?? 0.00001;
+      const feeDrops = Math.max(12, Math.ceil(baseFeeXrp * 1_000_000 * 1.2));
+      const lastLedgerSequence =
+        (acctInfo.ledger_current_index || serverInfo.info?.validated_ledger?.seq || 0) + 20;
+
+      res.json({
+        ok: true,
+        sequence: acctInfo.account_data.Sequence,
+        feeDrops: String(feeDrops),
+        lastLedgerSequence,
+      });
+    } catch (err) {
+      res.status(502).json({
+        ok: false,
+        message: err instanceof Error ? err.message : 'Unable to reach XRPL mainnet.',
+      });
+    }
+  });
+
+  // POST broadcast already client-signed XRP tx_blob
+  app.post('/api/chain/xrp/broadcast', async (req: Request, res: Response) => {
+    const caller = await verifyFirebaseIdToken(req.headers.authorization);
+    if (!caller) {
+      res.status(401).json({ ok: false, message: 'Sign in with Google to broadcast XRP transfers.' });
+      return;
+    }
+    const body = req.body as Record<string, unknown>;
+    const txBlob = typeof body.txBlob === 'string' ? body.txBlob.trim() : '';
+    if (!/^[0-9a-fA-F]{40,20000}$/.test(txBlob)) {
+      res.status(400).json({ ok: false, message: 'Invalid signed XRP transaction blob.' });
+      return;
+    }
+    try {
+      let lastErr: unknown = new Error('XRPL broadcast failed.');
+      for (const url of XRP_RPC_URLS) {
+        try {
+          const r = await fetch(url, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              method: 'submit',
+              params: [{ tx_blob: txBlob }],
+            }),
+            signal: AbortSignal.timeout(10000),
+          });
+          const j = (await r.json()) as {
+            result?: {
+              engine_result?: string;
+              engine_result_message?: string;
+              tx_json?: { hash?: string };
+            };
+          };
+          const result = j?.result;
+          if (!result) continue;
+          const okCode =
+            typeof result.engine_result === 'string' &&
+            (result.engine_result === 'tesSUCCESS' || result.engine_result.startsWith('terQUEUED'));
+          if (!okCode) {
+            res.status(400).json({
+              ok: false,
+              message: result.engine_result_message || result.engine_result || 'XRP transfer rejected.',
+            });
+            return;
+          }
+          balanceCache.clear();
+          const txHash = result.tx_json?.hash || '';
+          res.json({
+            ok: true,
+            txHash,
+            explorerUrl: `https://xrpscan.com/tx/${txHash}`,
+          });
+          return;
+        } catch (e) {
+          lastErr = e;
+        }
+      }
+      throw lastErr;
+    } catch (err) {
+      res.status(502).json({
+        ok: false,
+        message: err instanceof Error ? err.message : 'Unable to reach XRPL mainnet.',
       });
     }
   });

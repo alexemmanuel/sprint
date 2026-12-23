@@ -279,77 +279,7 @@ export function useMarketEngine(
     };
   }, [selectedSymbol, timeframe]);
 
-  // 3. Resilient real-time ticker & candle simulator (runs when external WebSocket is unavailable)
-  useEffect(() => {
-    const stepSec = TIMEFRAME_SECONDS[timeframe];
 
-    const interval = window.setInterval(() => {
-      if (liveFeedActiveRef.current) return;
-
-      setMarkets((prev) =>
-        prev.map((m) => {
-          const drift = (Math.random() - 0.497) * m.price * 0.00085;
-          const nextPrice = Number(Math.max(0.0001, m.price + drift).toFixed(m.priceDecimals));
-          const deltaPct = ((nextPrice - m.price) / m.price) * 100;
-          const nextChange = Number((m.change24h + deltaPct).toFixed(2));
-          return {
-            ...m,
-            prevPrice: m.price,
-            price: nextPrice,
-            change24h: nextChange,
-            high24h: Math.max(m.high24h, nextPrice),
-            low24h: Math.min(m.low24h, nextPrice),
-            volume24h: m.volume24h + Math.random() * 65000,
-            sparkline: [...m.sparkline.slice(1), nextPrice],
-          };
-        })
-      );
-
-      setCandles((prev) => {
-        if (prev.length === 0) return prev;
-        const last = prev[prev.length - 1];
-        const currentBucket = Math.floor(Math.floor(Date.now() / 1000) / stepSec) * stepSec;
-        const tickPrice = activePriceRef.current;
-
-        if (currentBucket > last.time) {
-          const nextCandle: CandlePoint = {
-            time: currentBucket,
-            open: last.close,
-            high: Math.max(last.close, tickPrice),
-            low: Math.min(last.close, tickPrice),
-            close: tickPrice,
-            volume: Math.random() * 14 + 2,
-          };
-          return [...prev.slice(-159), nextCandle];
-        }
-
-        const updated: CandlePoint = {
-          ...last,
-          close: tickPrice,
-          high: Math.max(last.high, tickPrice),
-          low: Math.min(last.low, tickPrice),
-          volume: last.volume + Math.random() * 4.5,
-        };
-        return [...prev.slice(0, -1), updated];
-      });
-
-      const currentPair = INITIAL_MARKETS.find((m) => m.symbol === selectedSymbol) || INITIAL_MARKETS[0];
-      const p = activePriceRef.current;
-      setBook(generateOrderBook(p, currentPair.priceDecimals, currentPair.qtyDecimals, 10));
-
-      const baseQty = p > 10000 ? 0.06 : p > 500 ? 1.1 : p > 10 ? 14 : 950;
-      const newTrade: MarketTrade = {
-        id: `sim-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-        price: Number(p.toFixed(currentPair.priceDecimals)),
-        quantity: Number((baseQty * (0.15 + Math.random() * 2.1)).toFixed(currentPair.qtyDecimals)),
-        time: Date.now(),
-        isBuyerMaker: Math.random() > 0.5,
-      };
-      setRecentTrades((prev) => [newTrade, ...prev.slice(0, 29)]);
-    }, 1200);
-
-    return () => window.clearInterval(interval);
-  }, [selectedSymbol, timeframe]);
 
   return {
     markets,

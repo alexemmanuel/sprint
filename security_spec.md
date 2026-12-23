@@ -34,4 +34,3 @@
 14. **P2P Order Participant Bypass & Terminal Unlock**: `GET /p2p_orders/ord_alice_bob` by unrelated user `charlie`, or `buyerUid` trying to mark `'completed'` without `sellerUid`, or mutating `'completed'` order.
 15. **P2P Unauthenticated/Non-Participant Chat Injection**: `CREATE /p2p_orders/ord_alice_bob/messages/m1` signed in as `charlie`.
 16. **Support Ticket Cross-User Read / Self-Resolve Spoof**: `GET /support_tickets/tkt_alice` signed in as `bob`, `CREATE` with `status: "resolved"`, or `UPDATE` by owner changing `status` to `"resolved"`.
-

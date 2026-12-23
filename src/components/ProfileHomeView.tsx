@@ -47,7 +47,6 @@ import {
 import {
   FIAT_CURRENCIES,
   FIAT_CURRENCY_LIST,
-  PLATFORM_FEE_NGN,
   formatFiat,
   formatUSD,
   usdToFiat,
@@ -1334,7 +1333,7 @@ export const ProfileHomeView: React.FC<ProfileHomeViewProps> = ({
                       Paystack Checkout Service Fee
                     </span>
                     <span className="font-mono font-semibold text-[var(--text-primary)]">
-                      ₦{PLATFORM_FEE_NGN}
+                      Calculated at checkout
                     </span>
                   </div>
                 </div>

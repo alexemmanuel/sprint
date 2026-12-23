@@ -9,8 +9,8 @@ import {
   MIN_CONVERT_BTC_NGN,
   MIN_CONVERT_OTHER_NGN,
   MIN_USDT_FIAT_NGN,
-  PLATFORM_FEE_NGN,
   USDT_TO_NGN_RATE,
+  calculateCryptoPlatformFeeNgn,
   fiatToUsd,
   formatFiat,
   getMinFiatAmount,
@@ -134,7 +134,8 @@ function deriveUidFromWallet(address: string): string {
 const CHAIN_ID_TO_EVM_ID: Record<string, EvmNetworkId> = {
   '0x1': 'ethereum',
   '0x2105': 'base',
-  '0xb626': 'robinhood',
+  '0x1237': 'robinhood',
+  '0xa86a': 'avalanche',
   '0x38': 'bsc',
   '0xa4b1': 'arbitrum',
   '0x89': 'polygon',
@@ -227,6 +228,14 @@ export function useExchangeState(markets: MarketPair[], firebaseUser: User | nul
       unsubOrders();
     };
   }, [firebaseUser?.uid, firebaseUser?.emailVerified]);
+
+  const getMarketPriceMap = useCallback((): Partial<Record<string, number>> => {
+    const prices: Partial<Record<string, number>> = { USDT: 1, USDC: 1, POL: 0.42 };
+    for (const m of markets) {
+      if (m.price > 0) prices[m.base] = m.price;
+    }
+    return prices;
+  }, [markets]);
 
   const refreshLiveBalances = useCallback(
     async (accountsOverride?: ConnectedWeb3Wallet['accounts'], fresh = true) => {
@@ -918,6 +927,7 @@ export function useExchangeState(markets: MarketPair[], firebaseUser: User | nul
         amount: amountStr,
         privateKeys: current.privateKeys,
         accounts: current.accounts,
+        marketPrices: getMarketPriceMap(),
       });
 
       if (!broadcastRes.ok || !broadcastRes.txHash) {
@@ -1162,6 +1172,7 @@ export function useExchangeState(markets: MarketPair[], firebaseUser: User | nul
         amount: amountStr.trim(),
         privateKeys: current.privateKeys,
         accounts: current.accounts,
+        marketPrices: getMarketPriceMap(),
       });
 
       if (!broadcastRes.ok || !broadcastRes.txHash) {
@@ -1192,7 +1203,7 @@ export function useExchangeState(markets: MarketPair[], firebaseUser: User | nul
 
       return broadcastRes;
     },
-    [state.web3Wallet, state.security, refreshLiveBalances]
+    [state.web3Wallet, state.security, refreshLiveBalances, getMarketPriceMap]
   );
 
   // Multi-chain Wallet Connect: Sprint Wallet, MetaMask, Phantom, Solflare, Robinhood, Coinbase, Trust
@@ -1604,13 +1615,14 @@ export function useExchangeState(markets: MarketPair[], firebaseUser: User | nul
         ...input,
         privateKeys: current.privateKeys,
         accounts: current.accounts,
+        marketPrices: getMarketPriceMap(),
       });
       if (res.ok) {
         void refreshLiveBalances(current.accounts, true);
       }
       return res;
     },
-    [state.web3Wallet, refreshLiveBalances]
+    [state.web3Wallet, refreshLiveBalances, getMarketPriceMap]
   );
 
   const switchEvmNetwork = useCallback((networkId: EvmNetworkId) => {
@@ -1962,7 +1974,8 @@ export function useExchangeState(markets: MarketPair[], firebaseUser: User | nul
       usdtAmount: number,
       fiatCode: FiatCurrencyCode,
       paymentMethod: string,
-      payoutAccount: string
+      payoutAccount: string,
+      quotedFee?: { feeNgn: number; feeUsd: number } | null
     ): ActionResult => {
       if (!state.web3Wallet) {
         return { ok: false, message: 'Connect or create a wallet first.' };
@@ -2007,10 +2020,15 @@ export function useExchangeState(markets: MarketPair[], firebaseUser: User | nul
       }
 
       const grossFiatPayout = usdToFiat(usdtAmount, fiatCode);
-      const feeInFiat = usdToFiat(ngnToUsd(PLATFORM_FEE_NGN), fiatCode);
+      const { feeNgn: sellFeeNgn, feeUsd: sellFeeUsd, tierLabel: sellTierLabel } =
+        calculateCryptoPlatformFeeNgn(usdtAmount * USDT_TO_NGN_RATE, quotedFee);
+      const feeInFiat = usdToFiat(sellFeeUsd, fiatCode);
       const netFiatPayout = Math.max(0, grossFiatPayout - feeInFiat);
       const netLabel = formatFiat(netFiatPayout, fiatCode);
-      const feeLabel = formatFiat(feeInFiat, fiatCode);
+      const feeLabel =
+        fiatCode === 'NGN'
+          ? `₦${sellFeeNgn.toLocaleString()}`
+          : `${formatFiat(feeInFiat, fiatCode, 2)} (₦${sellFeeNgn.toLocaleString()})`;
 
       setState((prev): PersistedState => ({
         ...prev,
@@ -2031,7 +2049,7 @@ export function useExchangeState(markets: MarketPair[], firebaseUser: User | nul
             asset: 'USDT' as const,
             amount: usdtAmount,
             network: fiatCode,
-            note: `Sold ${usdtAmount.toFixed(2)} USDT → Net ${netLabel} (${feeLabel} service fee) via ${paymentMethod} (${trimmedAcct})`,
+            note: `Sold ${usdtAmount.toFixed(2)} USDT → Net ${netLabel} (${feeLabel} · ${sellTierLabel}) via ${paymentMethod} (${trimmedAcct})`,
             status: 'Processing' as const,
             timestamp: Date.now(),
           },
@@ -2041,7 +2059,7 @@ export function useExchangeState(markets: MarketPair[], firebaseUser: User | nul
 
       return {
         ok: true,
-        message: `Sell order placed for ${usdtAmount.toFixed(2)} USDT. Net payout: ${netLabel} (after ${feeLabel} platform service fee).`,
+        message: `Sell order placed for ${usdtAmount.toFixed(2)} USDT. Net payout: ${netLabel} (after ${feeLabel} fee).`,
       };
     },
     [state.balances, state.web3Wallet, state.profile.kycLevel]
@@ -2054,7 +2072,8 @@ export function useExchangeState(markets: MarketPair[], firebaseUser: User | nul
       fromAsset: CryptoSymbol,
       toAsset: CryptoSymbol,
       fromAmount: number,
-      fiatCode: FiatCurrencyCode
+      fiatCode: FiatCurrencyCode,
+      quotedFee?: { feeNgn: number; feeUsd: number } | null
     ): ActionResult => {
       if (!state.web3Wallet) {
         return { ok: false, message: 'Connect or create a wallet first to convert crypto.' };
@@ -2105,7 +2124,10 @@ export function useExchangeState(markets: MarketPair[], firebaseUser: User | nul
         };
       }
 
-      const feeUsd = ngnToUsd(PLATFORM_FEE_NGN);
+      const { feeNgn: convertFeeNgn, feeUsd, tierLabel } = calculateCryptoPlatformFeeNgn(
+        ngnEquiv,
+        quotedFee
+      );
       const netUsdValue = Math.max(0, usdValue - feeUsd);
       const toAmount = netUsdValue / toPrice;
       const fiatEquiv = usdToFiat(netUsdValue, fiatCode);
@@ -2113,8 +2135,8 @@ export function useExchangeState(markets: MarketPair[], firebaseUser: User | nul
       const fromDec = fromAsset === 'USDT' || fromAsset === 'USDC' ? 2 : 6;
       const valueTag =
         fiatCode === 'USD'
-          ? `$${netUsdValue.toFixed(2)} USD (₦${PLATFORM_FEE_NGN} service fee)`
-          : `$${netUsdValue.toFixed(2)} USD · ${formatFiat(fiatEquiv, fiatCode)} (₦${PLATFORM_FEE_NGN} service fee)`;
+          ? `$${netUsdValue.toFixed(2)} USD (₦${convertFeeNgn.toLocaleString()} fee · ${tierLabel})`
+          : `$${netUsdValue.toFixed(2)} USD · ${formatFiat(fiatEquiv, fiatCode)} (₦${convertFeeNgn.toLocaleString()} fee · ${tierLabel})`;
 
       const record: ConversionRecord = {
         id: `CNV-${Date.now().toString().slice(-6)}`,
@@ -2123,7 +2145,7 @@ export function useExchangeState(markets: MarketPair[], firebaseUser: User | nul
         fromAmount,
         toAmount,
         usdValue: netUsdValue,
-        ngnEquivalent: Math.max(0, Math.round(ngnEquiv - PLATFORM_FEE_NGN)),
+        ngnEquivalent: Math.max(0, Math.round(ngnEquiv - convertFeeNgn)),
         fiatCode,
         fiatEquivalent: fiatEquiv,
         unitPriceUSD: toAsset === 'USDT' ? fromPrice : toPrice,

@@ -25,7 +25,12 @@ import {
   WalletProviderId,
 } from '../types/exchange';
 import { ActionResult } from '../hooks/useExchangeState';
-import { EVM_NETWORKS, generateSeedPhrase } from '../utils/hdWallet';
+import {
+  EVM_NETWORKS,
+  WatchOnlyTreasuryExport,
+  deriveWatchOnlyTreasuryExport,
+  generateSeedPhrase,
+} from '../utils/hdWallet';
 import {
   Eip6963AnnouncedProvider,
   detectWalletProviders,
@@ -350,12 +355,15 @@ export const WalletConnectModal: React.FC<WalletConnectModalProps> = ({
   const [revealPin, setRevealPin] = useState<string>('');
   const [revealPinConfirm, setRevealPinConfirm] = useState<string>('');
   const [revealError, setRevealError] = useState<string | null>(null);
+  const [watchOnlyExport, setWatchOnlyExport] = useState<WatchOnlyTreasuryExport | null>(null);
+  const [watchOnlyBusy, setWatchOnlyBusy] = useState<boolean>(false);
 
   // Discover EIP-6963 installed browser wallet extensions & reset sensitive gates when modal opens
   useEffect(() => {
     if (!open || typeof window === 'undefined') return;
     setLockConfig(loadWalletLock());
     setShowSecrets(false);
+    setWatchOnlyExport(null);
     setRevealGateStep('closed');
     setRevealAckNoShare(false);
     setRevealAckPolicy(false);
@@ -845,6 +853,97 @@ export const WalletConnectModal: React.FC<WalletConnectModalProps> = ({
                     </button>
                   </div>
                 </div>
+
+                {/* 4. TRON (TRX / TRC-20 USDT) */}
+                {web3Wallet.accounts.trxAddress && (
+                  <div className="bg-[var(--bg-elevated)] border border-[var(--border-subtle)] rounded-md p-3.5 flex flex-col gap-1.5">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="font-semibold text-[var(--text-primary)]">TRON (TRX · TRC-20 USDT)</span>
+                      <span className="text-[10px] font-mono text-[var(--text-muted)]">m/44&apos;/195&apos;/0&apos;/0/0</span>
+                    </div>
+                    <div className="flex items-center justify-between gap-2 bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded px-3 py-2">
+                      <span className="text-xs font-mono text-[var(--text-primary)] break-all">
+                        {web3Wallet.accounts.trxAddress}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => copyValue('trx-addr', web3Wallet.accounts.trxAddress!)}
+                        className="shrink-0 text-[var(--accent)] hover:text-[var(--accent-hover)] cursor-pointer"
+                        aria-label="Copy TRON address"
+                      >
+                        {copiedKey === 'trx-addr' ? (
+                          <Check className="w-3.5 h-3.5" />
+                        ) : (
+                          <Copy className="w-3.5 h-3.5" />
+                        )}
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {/* 5. Sui (SUI) */}
+                {web3Wallet.accounts.suiAddress && (
+                  <div className="bg-[var(--bg-elevated)] border border-[var(--border-subtle)] rounded-md p-3.5 flex flex-col gap-1.5">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="font-semibold text-[var(--text-primary)]">Sui (SUI · Mainnet)</span>
+                      <span className="text-[10px] font-mono text-[var(--text-muted)]">m/44&apos;/784&apos;/0&apos;/0&apos;/0&apos;</span>
+                    </div>
+                    <div className="flex items-center justify-between gap-2 bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded px-3 py-2">
+                      <span className="text-xs font-mono text-[var(--text-primary)] break-all">
+                        {web3Wallet.accounts.suiAddress}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => copyValue('sui-addr', web3Wallet.accounts.suiAddress!)}
+                        className="shrink-0 text-[var(--accent)] hover:text-[var(--accent-hover)] cursor-pointer"
+                        aria-label="Copy Sui address"
+                      >
+                        {copiedKey === 'sui-addr' ? (
+                          <Check className="w-3.5 h-3.5" />
+                        ) : (
+                          <Copy className="w-3.5 h-3.5" />
+                        )}
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {/* 6. XRP Ledger (XRP) */}
+                {web3Wallet.accounts.xrpAddress && (
+                  <div className="bg-[var(--bg-elevated)] border border-[var(--border-subtle)] rounded-md p-3.5 flex flex-col gap-1.5">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="font-semibold text-[var(--text-primary)]">XRP Ledger (XRP)</span>
+                      <span className="text-[10px] font-mono text-[var(--text-muted)]">m/44&apos;/144&apos;/0&apos;/0/0</span>
+                    </div>
+                    <div className="flex items-center justify-between gap-2 bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded px-3 py-2">
+                      <span className="text-xs font-mono text-[var(--text-primary)] break-all">
+                        {web3Wallet.accounts.xrpAddress}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => copyValue('xrp-addr', web3Wallet.accounts.xrpAddress!)}
+                        className="shrink-0 text-[var(--accent)] hover:text-[var(--accent-hover)] cursor-pointer"
+                        aria-label="Copy XRP address"
+                      >
+                        {copiedKey === 'xrp-addr' ? (
+                          <Check className="w-3.5 h-3.5" />
+                        ) : (
+                          <Copy className="w-3.5 h-3.5" />
+                        )}
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {web3Wallet.providerId === 'sprint' &&
+                  web3Wallet.walletType !== 'external' &&
+                  (!web3Wallet.accounts.trxAddress ||
+                    !web3Wallet.accounts.suiAddress ||
+                    !web3Wallet.accounts.xrpAddress) && (
+                    <div className="text-[11px] text-[var(--warning)] bg-[var(--warning)]/10 border border-[var(--warning)]/30 rounded px-3 py-2">
+                      Re-import your seed phrase locally to populate your new TRON, Sui, and XRP receiving addresses.
+                    </div>
+                  )}
               </div>
 
               <LiveChainPanel
@@ -1032,6 +1131,206 @@ export const WalletConnectModal: React.FC<WalletConnectModalProps> = ({
                                   <Copy className="w-3.5 h-3.5" />
                                 )}
                               </button>
+                            </div>
+                          )}
+                          {web3Wallet.privateKeys.trxPrivateKey && (
+                            <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded p-2.5 flex items-center justify-between gap-2">
+                              <div className="min-w-0">
+                                <div className="font-sans text-[10px] text-[var(--text-secondary)]">
+                                  TRON Private Key (hex)
+                                </div>
+                                <div className="text-[var(--text-primary)] truncate">
+                                  {web3Wallet.privateKeys.trxPrivateKey}
+                                </div>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  copyValue('pk-trx', web3Wallet.privateKeys!.trxPrivateKey!)
+                                }
+                                className="shrink-0 text-[var(--accent)] cursor-pointer"
+                              >
+                                {copiedKey === 'pk-trx' ? (
+                                  <Check className="w-3.5 h-3.5" />
+                                ) : (
+                                  <Copy className="w-3.5 h-3.5" />
+                                )}
+                              </button>
+                            </div>
+                          )}
+
+                          {web3Wallet.privateKeys.suiSecret && (
+                            <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded p-2.5 flex items-center justify-between gap-2">
+                              <div className="min-w-0">
+                                <div className="font-sans text-[10px] text-[var(--text-secondary)]">
+                                  Sui Private Key (Bech32)
+                                </div>
+                                <div className="text-[var(--text-primary)] truncate">
+                                  {web3Wallet.privateKeys.suiSecret}
+                                </div>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  copyValue('pk-sui', web3Wallet.privateKeys!.suiSecret!)
+                                }
+                                className="shrink-0 text-[var(--accent)] cursor-pointer"
+                              >
+                                {copiedKey === 'pk-sui' ? (
+                                  <Check className="w-3.5 h-3.5" />
+                                ) : (
+                                  <Copy className="w-3.5 h-3.5" />
+                                )}
+                              </button>
+                            </div>
+                          )}
+
+                          {web3Wallet.privateKeys.xrpPrivateKey && (
+                            <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded p-2.5 flex items-center justify-between gap-2">
+                              <div className="min-w-0">
+                                <div className="font-sans text-[10px] text-[var(--text-secondary)]">
+                                  XRP Private Key (hex)
+                                </div>
+                                <div className="text-[var(--text-primary)] truncate">
+                                  {web3Wallet.privateKeys.xrpPrivateKey}
+                                </div>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  copyValue('pk-xrp', web3Wallet.privateKeys!.xrpPrivateKey!)
+                                }
+                                className="shrink-0 text-[var(--accent)] cursor-pointer"
+                              >
+                                {copiedKey === 'pk-xrp' ? (
+                                  <Check className="w-3.5 h-3.5" />
+                                ) : (
+                                  <Copy className="w-3.5 h-3.5" />
+                                )}
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      )}
+
+                      {web3Wallet.seedPhrase && (
+                        <div className="pt-3 mt-1 border-t border-[var(--border-subtle)] flex flex-col gap-2.5">
+                          <div className="flex items-center justify-between gap-2 flex-wrap">
+                            <div>
+                              <div className="text-[11px] font-semibold text-[var(--text-primary)]">
+                                Watch-Only Treasury Export (Safe for .env / Secrets)
+                              </div>
+                              <p className="text-[10px] text-[var(--text-secondary)]">
+                                Computed strictly locally in your browser — copies only public keys (xpub/zpub) and 20 receiving addresses, never your seed phrase.
+                              </p>
+                            </div>
+                            <button
+                              type="button"
+                              disabled={watchOnlyBusy}
+                              onClick={async () => {
+                                if (!web3Wallet.seedPhrase) return;
+                                setWatchOnlyBusy(true);
+                                try {
+                                  const exported = await deriveWatchOnlyTreasuryExport(
+                                    web3Wallet.seedPhrase,
+                                    20
+                                  );
+                                  setWatchOnlyExport(exported);
+                                  onNotify('Generated watch-only xpub, zpub, and 20 addresses locally.', 'success');
+                                } catch (err) {
+                                  onNotify(
+                                    err instanceof Error ? err.message : 'Failed to derive watch-only keys.',
+                                    'error'
+                                  );
+                                } finally {
+                                  setWatchOnlyBusy(false);
+                                }
+                              }}
+                              className="px-2.5 py-1.5 text-[11px] font-semibold bg-[var(--accent)] hover:bg-[var(--accent-hover)] disabled:opacity-50 text-[var(--accent-fg)] rounded transition-colors cursor-pointer shrink-0"
+                            >
+                              {watchOnlyBusy
+                                ? 'Generating...'
+                                : watchOnlyExport
+                                ? 'Refresh Export'
+                                : 'Generate xpub / zpub & 20 Addresses'}
+                            </button>
+                          </div>
+
+                          {watchOnlyExport && (
+                            <div className="flex flex-col gap-2 text-[11px] font-mono">
+                              {[
+                                {
+                                  key: 'env-evm-xpub',
+                                  label: 'TREASURY_EVM_XPUB (ETH, Base, Robinhood, Avalanche, BSC, Arb, Pol, OP)',
+                                  val: watchOnlyExport.evmXpub,
+                                },
+                                {
+                                  key: 'env-btc-zpub',
+                                  label: 'TREASURY_BTC_XPUB (Bitcoin Native SegWit zpub)',
+                                  val: watchOnlyExport.btcZpub,
+                                },
+                                {
+                                  key: 'env-sol-pool',
+                                  label: `TREASURY_SOL_ADDRESSES (${watchOnlyExport.solAddresses.length} Phantom-compatible Solana wallets)`,
+                                  val: watchOnlyExport.solAddresses.join(','),
+                                },
+                                {
+                                  key: 'env-evm-pool',
+                                  label: `TREASURY_EVM_ADDRESSES (${watchOnlyExport.evmAddresses.length} EVM 0x wallets)`,
+                                  val: watchOnlyExport.evmAddresses.join(','),
+                                },
+                                {
+                                  key: 'env-btc-pool',
+                                  label: `TREASURY_BTC_ADDRESSES (${watchOnlyExport.btcAddresses.length} Bitcoin bc1q wallets)`,
+                                  val: watchOnlyExport.btcAddresses.join(','),
+                                },
+                                {
+                                  key: 'env-trx-pool',
+                                  label: `TREASURY_TRX_ADDRESSES (${watchOnlyExport.trxAddresses.length} TRON T... wallets)`,
+                                  val: watchOnlyExport.trxAddresses.join(','),
+                                },
+                                {
+                                  key: 'env-sui-pool',
+                                  label: `TREASURY_SUI_ADDRESSES (${watchOnlyExport.suiAddresses.length} Sui 0x... wallets)`,
+                                  val: watchOnlyExport.suiAddresses.join(','),
+                                },
+                                {
+                                  key: 'env-xrp-pool',
+                                  label: `TREASURY_XRP_ADDRESSES (${watchOnlyExport.xrpAddresses.length} XRP r... wallets)`,
+                                  val: watchOnlyExport.xrpAddresses.join(','),
+                                },
+                              ].map((item) => (
+                                <div
+                                  key={item.key}
+                                  className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded p-2.5 flex items-center justify-between gap-2"
+                                >
+                                  <div className="min-w-0">
+                                    <div className="font-sans text-[10px] text-[var(--text-secondary)]">
+                                      {item.label}
+                                    </div>
+                                    <div className="text-[var(--text-primary)] truncate">
+                                      {item.val}
+                                    </div>
+                                  </div>
+                                  <button
+                                    type="button"
+                                    onClick={() => copyValue(item.key, item.val)}
+                                    className="shrink-0 inline-flex items-center gap-1 text-[10px] font-sans font-semibold text-[var(--accent)] hover:underline cursor-pointer"
+                                  >
+                                    {copiedKey === item.key ? (
+                                      <>
+                                        <Check className="w-3 h-3" />
+                                        <span>Copied</span>
+                                      </>
+                                    ) : (
+                                      <>
+                                        <Copy className="w-3 h-3" />
+                                        <span>Copy</span>
+                                      </>
+                                    )}
+                                  </button>
+                                </div>
+                              ))}
                             </div>
                           )}
                         </div>

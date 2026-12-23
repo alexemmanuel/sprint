@@ -1,4 +1,4 @@
-export type AppView = 'home' | 'quick' | 'trade' | 'p2p' | 'markets' | 'wallet';
+export type AppView = 'home' | 'quick' | 'trade' | 'p2p' | 'markets' | 'wallet' | 'browser';
 
 export type FiatCurrencyCode = 'NGN' | 'USD' | 'GHS' | 'KES' | 'GBP' | 'EUR';
 
@@ -288,6 +288,7 @@ export type EvmNetworkId =
   | 'ethereum'
   | 'base'
   | 'robinhood'
+  | 'avalanche'
   | 'bsc'
   | 'arbitrum'
   | 'polygon'
@@ -299,13 +300,19 @@ export interface MultiChainAccounts {
   btcNativeSegwit: string; // bc1q... payment address only (no Taproot/NFT)
   btcLegacy: string; // 1... legacy payment address only
   solAddress: string; // Base58 Solana address
-  evmAddress: string; // 0x... shared across ETH, Base, BNB, Arbitrum, Polygon, Optimism
+  evmAddress: string; // 0x... shared across ETH, Base, Robinhood, Avalanche, BNB, Arbitrum, Polygon, Optimism
+  trxAddress?: string; // T... TRON mainnet address (m/44'/195'/0'/0/0)
+  suiAddress?: string; // 0x... 64-hex Sui mainnet address (m/44'/784'/0'/0'/0')
+  xrpAddress?: string; // r... XRP Ledger mainnet classic address (m/44'/144'/0'/0/0)
 }
 
 export interface MultiChainPrivateKeys {
   btcWif?: string;
   solSecret?: string;
   evmPrivateKey?: string;
+  trxPrivateKey?: string; // 64-char hex secp256k1 private key
+  suiSecret?: string; // suiprivkey1... Bech32 Ed25519 secret key
+  xrpPrivateKey?: string; // 64-char hex secp256k1 private key
 }
 
 export interface ConnectedWeb3Wallet {
