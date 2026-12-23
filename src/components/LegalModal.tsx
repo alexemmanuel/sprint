@@ -87,7 +87,7 @@ export const LegalModal: React.FC<LegalModalProps> = ({ doc, onSelectDoc, onClos
           {doc === 'privacy' ? (
             <>
               <p className="text-[var(--text-primary)] font-medium">
-                Sprint (&ldquo;we,&rdquo; &ldquo;our,&rdquo; or &ldquo;us&rdquo;) respects your financial privacy and self-custody sovereignty. This Privacy Policy explains what information is processed when you use the Sprint exchange interface, Self-Custody Wallet, Live Multi-User P2P Marketplace, Paystack Checkout, Instant Convert, and Jarvis Support Assistant.
+                Sprint (&ldquo;we,&rdquo; &ldquo;our,&rdquo; or &ldquo;us&rdquo;) respects your financial privacy and self-custody sovereignty. This Privacy Policy explains what information is processed when you use the Sprint exchange interface, Self-Custody Wallet, Live Multi-User P2P Marketplace, Paystack Checkout, and Instant Convert.
               </p>
 
               <section className="flex flex-col gap-1.5">
@@ -119,16 +119,7 @@ export const LegalModal: React.FC<LegalModalProps> = ({ doc, onSelectDoc, onClos
 
               <section className="flex flex-col gap-1.5">
                 <h3 className="text-sm font-bold text-[var(--text-primary)]">
-                  4. Jarvis Support Assistant (AI Privacy)
-                </h3>
-                <p>
-                  When you ask questions in Jarvis, your question and recent conversation turns—along with non-sensitive context such as active view, display currency, and wallet connection status—are routed through our server in stateless mode so your chat prompts are not retained on model servers. Never enter your 12-word recovery phrase, private keys, vault passphrase, or bank credentials into Jarvis chat.
-                </p>
-              </section>
-
-              <section className="flex flex-col gap-1.5">
-                <h3 className="text-sm font-bold text-[var(--text-primary)]">
-                  5. Local Preferences, History &amp; Data Deletion
+                  4. Local Preferences, History &amp; Data Deletion
                 </h3>
                 <p>
                   Theme preference (Light/Dark), selected fiat currency, local trading engine state, and security preferences (2FA toggle, anti-phishing code, withdrawal address whitelist) are stored locally in your browser. You can disconnect external wallets, remove your encrypted device vault, or clear browser storage at any time to permanently erase local data from your device.
@@ -200,7 +191,7 @@ export const LegalModal: React.FC<LegalModalProps> = ({ doc, onSelectDoc, onClos
                   6. Risk Disclosure &amp; Limitation of Liability
                 </h3>
                 <p>
-                  Digital assets carry substantial market volatility and technical risk. Responses from the Jarvis assistant are informational documentation guides only and do not constitute financial, legal, or investment advice. Sprint is provided on an &ldquo;as is&rdquo; basis and is not liable for losses caused by blockchain congestion, third-party RPC/payment outages, lost recovery phrases, or user-selected wrong networks or addresses.
+                  Digital assets carry substantial market volatility and technical risk. Market quotes, rate charts, and documentation guides are for informational purposes only and do not constitute financial, legal, or investment advice. Sprint is provided on an &ldquo;as is&rdquo; basis and is not liable for losses caused by blockchain congestion, third-party RPC/payment outages, lost recovery phrases, or user-selected wrong networks or addresses.
                 </p>
               </section>
             </>

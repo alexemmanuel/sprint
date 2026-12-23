@@ -27,7 +27,6 @@ import { WalletView } from './components/WalletView';
 import { WalletConnectModal } from './components/WalletConnectModal';
 import { LegalDocType, LegalModal } from './components/LegalModal';
 import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallButton';
-import { JarvisAssistant } from './components/JarvisAssistant';
 import { DAppBrowserView } from './components/DAppBrowserView';
 
 interface ToastItem {
@@ -39,7 +38,7 @@ interface ToastItem {
 const THEME_STORAGE_KEY = 'sprint_theme_v1';
 
 export default function App() {
-  const [activeView, setActiveView] = useState<AppView>('home');
+  const [activeView, setActiveView] = useState<AppView>('quick');
   const [selectedFiat, setSelectedFiat] = useState<FiatCurrencyCode>('USD');
   const [selectedSymbol, setSelectedSymbol] = useState<string>('BTCUSDT');
   const [timeframe, setTimeframe] = useState<Timeframe>('15m');
@@ -177,7 +176,6 @@ export default function App() {
   const isActiveUser = Boolean(firebaseUser && exchange.web3Wallet);
 
   const handleSelectPairAndTrade = (symbol: string) => {
-    if (!isActiveUser) return;
     setSelectedSymbol(symbol);
     setActiveView('trade');
   };
@@ -198,47 +196,47 @@ export default function App() {
       />
 
       <main className="flex-1">
-        {!isActiveUser ? (
-          <OnboardingGate
-            firebaseUser={firebaseUser}
-            authLoading={authLoading}
-            authBusy={authBusy}
-            web3Wallet={exchange.web3Wallet}
-            selectedFiat={selectedFiat}
-            onSelectFiat={setSelectedFiat}
-            onGoogleSignIn={handleGoogleSignIn}
-            onGoogleSignOut={handleGoogleSignOut}
-            onOpenWalletModal={() => setWalletModalOpen(true)}
-          />
-        ) : (
-          <>
-            {activeView === 'home' && (
-              <ProfileHomeView
-                profile={exchange.profile}
-                firebaseUser={firebaseUser}
-                selectedFiat={selectedFiat}
-                theme={theme}
-                balances={exchange.balances}
-                markets={market.markets}
-                transactions={exchange.transactions}
-                tradesCount={exchange.trades.length}
-                totalVolumeUSD={exchange.trades.reduce((sum, t) => sum + t.total, 0)}
-                web3Wallet={exchange.web3Wallet}
-                security={exchange.security}
-                onSetTheme={setTheme}
-                onSelectFiat={setSelectedFiat}
-                onUpdateProfile={exchange.updateProfile}
-                onUpdateSecurity={exchange.updateSecuritySettings}
-                onVerifySignature={exchange.verifyWalletSignature}
-                onSubmitKycLevel1={exchange.submitKycLevel1}
-                onSubmitKycLevel2={exchange.submitKycLevel2}
-                onNavigate={setActiveView}
-                onOpenWalletModal={() => setWalletModalOpen(true)}
-                onOpenLegal={setLegalDoc}
-                onGoogleSignOut={handleGoogleSignOut}
-                onNotify={notify}
-              />
-            )}
+        {activeView === 'home' && (
+          !isActiveUser ? (
+            <OnboardingGate
+              firebaseUser={firebaseUser}
+              authLoading={authLoading}
+              authBusy={authBusy}
+              web3Wallet={exchange.web3Wallet}
+              selectedFiat={selectedFiat}
+              onSelectFiat={setSelectedFiat}
+              onGoogleSignIn={handleGoogleSignIn}
+              onGoogleSignOut={handleGoogleSignOut}
+              onOpenWalletModal={() => setWalletModalOpen(true)}
+            />
+          ) : (
+            <ProfileHomeView
+              profile={exchange.profile}
+              firebaseUser={firebaseUser}
+              selectedFiat={selectedFiat}
+              theme={theme}
+              balances={exchange.balances}
+              markets={market.markets}
+              transactions={exchange.transactions}
+              tradesCount={exchange.trades.length}
+              totalVolumeUSD={exchange.trades.reduce((sum, t) => sum + t.total, 0)}
+              web3Wallet={exchange.web3Wallet}
+              security={exchange.security}
+              onSetTheme={setTheme}
+              onSelectFiat={setSelectedFiat}
+              onUpdateProfile={exchange.updateProfile}
+              onUpdateSecurity={exchange.updateSecuritySettings}
+              onVerifySignature={exchange.verifyWalletSignature}
+              onSubmitKycLevel1={exchange.submitKycLevel1}
+              onSubmitKycLevel2={exchange.submitKycLevel2}
+              onNavigate={setActiveView}
+              onOpenWalletModal={() => setWalletModalOpen(true)}
+              onOpenLegal={setLegalDoc}
+              onGoogleSignOut={handleGoogleSignOut}
+              onNotify={notify}
+            />
+          )
+        )}
 
             {activeView === 'quick' && (
               <QuickCashConvertView
@@ -354,8 +352,6 @@ export default function App() {
                 onNotify={notify}
               />
             )}
-          </>
-        )}
       </main>
 
       <footer className="border-t border-[var(--border-subtle)] bg-[var(--bg-surface)] mt-8">
@@ -385,18 +381,7 @@ export default function App() {
 
       <OfflineIndicator />
 
-      {isActiveUser && firebaseUser && (
-        <JarvisAssistant
-          firebaseUser={firebaseUser}
-          profile={exchange.profile}
-          web3Wallet={exchange.web3Wallet}
-          activeView={activeView}
-          selectedFiat={selectedFiat}
-          walletConnected={Boolean(exchange.web3Wallet)}
-          vaultUnlocked={Boolean(exchange.web3Wallet?.privateKeys)}
-          onNotify={notify}
-        />
-      )}
+
 
       <LegalModal
         doc={legalDoc}

@@ -70,34 +70,32 @@ export const Header: React.FC<HeaderProps> = ({
           )}
         </button>
 
-        {/* Center (Desktop): Primary Navigation ONLY visible when user is active */}
-        {isActiveUser && (
-          <nav
-            aria-label="Primary navigation"
-            className="hidden md:flex items-center gap-x-5 lg:gap-x-7"
-          >
-            {NAV_ITEMS.map((item) => {
-              const isActive = activeView === item.id;
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => onSelectView(item.id)}
-                  className={`relative py-2.5 text-sm transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-white ${
-                    isActive
-                      ? 'font-extrabold text-white tracking-tight'
-                      : 'font-medium text-emerald-100/80 dark:text-[#86A698] hover:text-white'
-                  }`}
-                >
-                  {item.label}
-                  {isActive && (
-                    <span className="absolute bottom-0 left-0 right-0 h-[2.5px] bg-white dark:bg-[#0ECB81] rounded-full" />
-                  )}
-                </button>
-              );
-            })}
-          </nav>
-        )}
+        {/* Center (Desktop): Primary Navigation permanently visible */}
+        <nav
+          aria-label="Primary navigation"
+          className="hidden md:flex items-center gap-x-5 lg:gap-x-7"
+        >
+          {NAV_ITEMS.map((item) => {
+            const isActive = activeView === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => onSelectView(item.id)}
+                className={`relative py-2.5 text-sm transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-white ${
+                  isActive
+                    ? 'font-extrabold text-white tracking-tight'
+                    : 'font-medium text-emerald-100/80 dark:text-[#86A698] hover:text-white'
+                }`}
+              >
+                {item.label}
+                {isActive && (
+                  <span className="absolute bottom-0 left-0 right-0 h-[2.5px] bg-white dark:bg-[#0ECB81] rounded-full" />
+                )}
+              </button>
+            );
+          })}
+        </nav>
 
         {/* Right: Install App Button + Icon-Only Theme Switch + Google Auth / Wallet Controls */}
         <div className="flex items-center gap-2 shrink-0">
@@ -136,82 +134,76 @@ export const Header: React.FC<HeaderProps> = ({
             </button>
           </div>
 
-          {firebaseUser && (
-            <button
-              type="button"
-              onClick={onOpenWalletModal}
-              className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-white ${
-                web3Wallet
-                  ? 'bg-white/15 hover:bg-white/25 text-white border border-white/30 dark:bg-[#16231D] dark:border-[#2C4339] dark:hover:border-[#0ECB81]/60 font-mono tabular-nums'
-                  : 'bg-white text-[#007E43] hover:bg-emerald-50 dark:bg-[#0ECB81] dark:text-[#05160E] dark:hover:bg-[#16DF91]'
-              }`}
-            >
-              <Wallet className="w-3.5 h-3.5 shrink-0" />
-              <span>{shortAddress || 'Connect Wallet'}</span>
-            </button>
-          )}
+          <button
+            type="button"
+            onClick={onOpenWalletModal}
+            className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-white ${
+              web3Wallet
+                ? 'bg-white/15 hover:bg-white/25 text-white border border-white/30 dark:bg-[#16231D] dark:border-[#2C4339] dark:hover:border-[#0ECB81]/60 font-mono tabular-nums'
+                : 'bg-white text-[#007E43] hover:bg-emerald-50 dark:bg-[#0ECB81] dark:text-[#05160E] dark:hover:bg-[#16DF91]'
+            }`}
+          >
+            <Wallet className="w-3.5 h-3.5 shrink-0" />
+            <span>{shortAddress || 'Connect Wallet'}</span>
+          </button>
         </div>
       </div>
 
-      {/* Mobile Navigation Row (ONLY visible when user is active) */}
-      {isActiveUser && (
-        <nav
-          aria-label="Mobile navigation"
-          className="md:hidden bg-[var(--header-bg)] border-b border-[var(--header-border)] px-4 flex items-center gap-5 overflow-x-auto"
-        >
-          {NAV_ITEMS.map((item) => {
-            const isActive = activeView === item.id;
+      {/* Mobile Navigation Row (permanently visible) */}
+      <nav
+        aria-label="Mobile navigation"
+        className="md:hidden bg-[var(--header-bg)] border-b border-[var(--header-border)] px-4 flex items-center gap-5 overflow-x-auto"
+      >
+        {NAV_ITEMS.map((item) => {
+          const isActive = activeView === item.id;
+          return (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => onSelectView(item.id)}
+              className={`relative py-2.5 text-xs transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                isActive
+                  ? 'font-extrabold text-white tracking-tight'
+                  : 'font-medium text-emerald-100/80 dark:text-[#86A698] hover:text-white'
+              }`}
+            >
+              {item.label}
+              {isActive && (
+                <span className="absolute bottom-0 left-0 right-0 h-[2.5px] bg-white dark:bg-[#0ECB81] rounded-full" />
+              )}
+            </button>
+          );
+        })}
+      </nav>
+
+      {/* Global Currency Selector Bar */}
+      <div className="bg-[var(--header-sub-bg)] px-4 lg:px-6 py-1.5 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+        <div className="flex flex-wrap items-center gap-1.5">
+          {FIAT_CURRENCY_LIST.map((code) => {
+            const active = selectedFiat === code;
             return (
               <button
-                key={item.id}
+                key={code}
                 type="button"
-                onClick={() => onSelectView(item.id)}
-                className={`relative py-2.5 text-xs transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                  isActive
-                    ? 'font-extrabold text-white tracking-tight'
-                    : 'font-medium text-emerald-100/80 dark:text-[#86A698] hover:text-white'
+                onClick={() => onSelectFiat(code)}
+                className={`px-2 py-0.5 rounded font-mono transition-colors cursor-pointer ${
+                  active
+                    ? 'bg-[var(--accent)] text-[var(--accent-fg)] font-bold'
+                    : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]'
                 }`}
               >
-                {item.label}
-                {isActive && (
-                  <span className="absolute bottom-0 left-0 right-0 h-[2.5px] bg-white dark:bg-[#0ECB81] rounded-full" />
-                )}
+                {code}
               </button>
             );
           })}
-        </nav>
-      )}
-
-      {/* Global Currency Selector Bar (ONLY visible when active, without 'Display Currency:' label) */}
-      {isActiveUser && (
-        <div className="bg-[var(--header-sub-bg)] px-4 lg:px-6 py-1.5 flex flex-wrap items-center justify-between gap-2 text-[11px]">
-          <div className="flex flex-wrap items-center gap-1.5">
-            {FIAT_CURRENCY_LIST.map((code) => {
-              const active = selectedFiat === code;
-              return (
-                <button
-                  key={code}
-                  type="button"
-                  onClick={() => onSelectFiat(code)}
-                  className={`px-2 py-0.5 rounded font-mono transition-colors cursor-pointer ${
-                    active
-                      ? 'bg-[var(--accent)] text-[var(--accent-fg)] font-bold'
-                      : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]'
-                  }`}
-                >
-                  {code}
-                </button>
-              );
-            })}
-          </div>
-
-          {selectedFiat !== 'USD' && (
-            <span className="font-mono tabular-nums text-[var(--text-secondary)]">
-              1 USD = {formatFiat(fiatCfg.ratePerUSD, selectedFiat)} ({fiatCfg.name})
-            </span>
-          )}
         </div>
-      )}
+
+        {selectedFiat !== 'USD' && (
+          <span className="font-mono tabular-nums text-[var(--text-secondary)]">
+            1 USD = {formatFiat(fiatCfg.ratePerUSD, selectedFiat)} ({fiatCfg.name})
+          </span>
+        )}
+      </div>
     </header>
   );
 };

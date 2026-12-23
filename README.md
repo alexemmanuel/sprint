@@ -31,25 +31,6 @@ Multi-chain cryptocurrency exchange terminal, self-custody HD wallet, live multi
 - **Firestore Security Rules**: Private user profiles, P2P orders, and P2P order messages are isolated to verified participants; self-trading on P2P offers is blocked.
 - **Git & Deployment Hygiene**: `.gitignore` excludes `firebase-applet-config.json`, `.env*`, `public/`, `Screenshot_*`, and `.aistudio/`.
 
-## Environment Variables (Vercel / Self-Hosting)
-
-When deploying externally (e.g., Vercel) without `firebase-applet-config.json` committed to Git, configure these environment variables in your host dashboard:
-
-- **Server Secrets**:
-  - `GEMINI_API_KEY`
-  - `PAYSTACK_SECRET_KEY`
-  - `PAYSTACK_SUBACCOUNT_CODE` *(optional)*
-  - `PLATFORM_FEE_NGN` *(default: `50`)*
-  - `FIREBASE_PROJECT_ID`
-- **Public Firebase Web Client Config**:
-  - `VITE_FIREBASE_API_KEY`
-  - `VITE_FIREBASE_AUTH_DOMAIN`
-  - `VITE_FIREBASE_PROJECT_ID`
-  - `VITE_FIREBASE_STORAGE_BUCKET`
-  - `VITE_FIREBASE_MESSAGING_SENDER_ID`
-  - `VITE_FIREBASE_APP_ID`
-  - `VITE_FIREBASE_DATABASE_ID`
-
 ## Local Development & Scripts
 
 ```bash
